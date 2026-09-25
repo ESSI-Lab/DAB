@@ -91,6 +91,9 @@ public class WMSDemoHandler extends DefaultRequestHandler {
 		case TRIGGER_MONITORING_POINTS:
 		    resource += "trigger-monitoring-points.html";
 		    break;
+		case TEST_TRIGGER_MONITORING_POINTS:
+		    resource += "test-trigger-monitoring-points.html";
+		    break;
 		default:
 		    resource += "404.html";
 		    break;
