@@ -1,5 +1,6 @@
 package eu.essi_lab.profiler.wms.extent;
 
+
 /*-
  * #%L
  * Discovery and Access Broker (DAB)
@@ -20,6 +21,7 @@ package eu.essi_lab.profiler.wms.extent;
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  * #L%
  */
+
 
 import java.awt.Color;
 import java.util.ArrayList;
@@ -63,3 +65,4 @@ public class AggregatedTRIGGERSourcesLegendCreator extends LegendCreator {
     }
 
 }
+
