@@ -32,7 +32,6 @@ import eu.essi_lab.lib.net.downloader.HttpHeaderUtils;
 import eu.essi_lab.lib.utils.ClonableInputStream;
 import eu.essi_lab.lib.utils.GSLoggerFactory;
 import eu.essi_lab.lib.utils.IOStreamUtils;
-import eu.essi_lab.messages.HarvestingProperties;
 import eu.essi_lab.messages.listrecords.ListRecordsRequest;
 import eu.essi_lab.messages.listrecords.ListRecordsResponse;
 import eu.essi_lab.model.GSSource;
@@ -48,8 +47,12 @@ import java.util.*;
 
 /**
  * Harvests the daily-aggregated TRIGGER tables (<code>myair_daily</code>, <code>smartwatchhigh_daily</code>,
- * <code>smartwatchlow_daily</code>), positioning each user/variable dataset with their <code>gps_daily</code>
- * track.
+ * <code>smartwatchlow_daily</code>) using a simple station model:
+ * <ul>
+ * <li>one dataset per user × mean variable (min/max skipped)</li>
+ * <li>map geometry = latest <code>gps_daily</code> point for that user</li>
+ * <li>temporal extent = first..last observation date for that user in the table</li>
+ * </ul>
  *
  * @author Roberto
  */
@@ -74,20 +77,37 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
     private static final String SMARTWATCHLOW_URL = "smartwatchlow_daily?";
 
     /**
-     * The daily aggregated tables have, per user, one row per day: a single request is enough to retrieve the
-     * whole history for every user in one shot. 10000 is the maximum <code>limit</code> value allowed by the
-     * TRIGGER API specification.
+     * The daily aggregated tables have, per user, one row per day. 10000 is the maximum <code>limit</code>
+     * value allowed by the TRIGGER API specification.
      */
     private static final String LARGE_LIMIT_PARAM = "limit=10000";
 
+    /**
+     * How many users to emit as OriginalMetadata per listRecords page.
+     */
+    private static final int PAGE_SIZE = 50;
+
     private static final String USER_ID = "userId";
 
-    Map<String, List<TRIGGERTimePosition>> latLonMap = new HashMap<>();
+    /**
+     * userId -> latest GPS point (for WMS station location)
+     */
+    Map<String, TRIGGERTimePosition> userGpsMap = new HashMap<>();
 
     public static String TRIGGER_TOKEN = null;
 
     private String[] SEARCH_TERMS = { MYAIR_URL, SMARTWATCHHIGH_URL, SMARTWATCHLOW_URL };
-    private static int searchIndex = 0;
+
+    /** Current table index into SEARCH_TERMS. */
+    private int searchIndex = 0;
+
+    /** Offset into {@link #currentUserSeries} for the current table. */
+    private int rowOffset = 0;
+
+    /** Aggregated per-user summaries for the current table (raw API rows are discarded after build). */
+    private List<UserSeries> currentUserSeries;
+
+    private String currentQueryPath;
 
     public enum AGGREGATED_TRIGGER_VARIABLES {
 
@@ -219,6 +239,13 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
 	    this.units = units;
 	}
 
+	/**
+	 * @return {@code true} for average fields ({@code *_mean}); min/max are skipped in the simple harvest model
+	 */
+	public boolean isMean() {
+	    return jsonField.endsWith("_mean");
+	}
+
 	public static AGGREGATED_TRIGGER_VARIABLES decode(String parameterCode) {
 	    for (AGGREGATED_TRIGGER_VARIABLES var : values()) {
 		if (parameterCode.equals(var.name())) {
@@ -241,120 +268,203 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
 
 	ListRecordsResponse<OriginalMetadata> response = new ListRecordsResponse<>();
 
-	if (latLonMap.isEmpty()) {
+	if (userGpsMap.isEmpty()) {
 
 	    String resp = getResponse(BASE_URL + GPS_URL + LARGE_LIMIT_PARAM);
 	    getGPSValues(resp);
 	}
 
 	String token = request.getResumptionToken();
-	int start = 0;
-	if (token != null) {
-	    start = Integer.valueOf(token);
+	if (token != null && !token.isEmpty()) {
+	    parseResumptionToken(token);
+	} else {
+	    searchIndex = 0;
+	    rowOffset = 0;
+	    currentUserSeries = null;
+	    currentQueryPath = null;
 	}
 
 	Optional<Integer> mr = getSetting().getMaxRecords();
 	boolean maxNumberReached = false;
 	if (!getSetting().isMaxRecordsUnlimited() && mr.isPresent() && recordsCount > mr.get() - 1) {
-	    // max record set
 	    maxNumberReached = true;
 	}
 
-	if (!maxNumberReached) {
-
-	    HarvestingProperties properties = request.getHarvestingProperties();
-
-	    try {
-
-		String queryPath = SEARCH_TERMS[searchIndex];
-
-		String url = BASE_URL + queryPath + LARGE_LIMIT_PARAM;
-
-		GSLoggerFactory.getLogger(getClass()).info("Getting " + url);
-
-		String queryRes = getResponse(url);
-
-		if (queryRes != null) {
-
-		    JSONArray dataArray = new JSONArray(queryRes);
-
-		    Set<String> processedUsers = new HashSet<>();
-		    for (int i = 0; i < dataArray.length(); i++) {
-			JSONObject obj = dataArray.getJSONObject(i);
-
-			String userId = obj.optString(USER_ID, null);
-
-			if (userId == null) {
-			    continue;
-			}
-
-			if (!latLonMap.containsKey(userId)) {
-			    GSLoggerFactory.getLogger(getClass()).warn("No coordinates found for userID: {} ", userId);
-			    continue;
-			}
-
-			if (!processedUsers.add(userId)) {
-			    continue;
-			}
-
-			for (AGGREGATED_TRIGGER_VARIABLES var : AGGREGATED_TRIGGER_VARIABLES.values()) {
-
-			    if (!queryPath.equals(var.getTable() + "_daily?")) {
-				continue;
-			    }
-
-			    String field = var.getJsonField();
-
-			    if (!obj.has(field) || obj.isNull(field)) {
-				continue;
-			    }
-
-			    response.addRecord(AggregatedTRIGGERMapper.create(obj, var.name(), queryPath, latLonMap.get(userId)));
-			    partialNumbers++;
-			    recordsCount++;
-
-			}
-
-		    }
-
-		}
-
-		GSLoggerFactory.getLogger(getClass()).debug("Current records count: {}", recordsCount);
-
-		// try again, probably the token is expired
-		if (TRIGGER_TOKEN == null) {
-		    response.setResumptionToken(String.valueOf(Integer.valueOf(start)));
-		    return response;
-		}
-
-		// use the next search term
-		searchIndex++;
-		if (searchIndex < SEARCH_TERMS.length) {
-		    response.setResumptionToken(String.valueOf(searchIndex));
-		} else {
-		    response.setResumptionToken(null);
-		    TRIGGER_TOKEN = null;
-		    latLonMap = new HashMap<>();
-		    searchIndex = 0;
-		}
-
-	    } catch (Exception e) {
-
-		GSLoggerFactory.getLogger(getClass()).error(e.getMessage(), e);
-		TRIGGER_TOKEN = null;
-		getBearerToken();
-	    }
-
-	} else {
+	if (maxNumberReached) {
+	    resetHarvestState();
 	    response.setResumptionToken(null);
-	    TRIGGER_TOKEN = null;
-	    latLonMap = new HashMap<>();
 	    GSLoggerFactory.getLogger(AggregatedTRIGGERConnector.class)
 		    .debug("Added Collection records: {} . TOTAL STATION SIZE: {}", partialNumbers, recordsCount);
 	    return response;
 	}
 
+	try {
+
+	    ensureCurrentTableLoaded();
+
+	    String queryPath = currentQueryPath;
+	    int endExclusive = Math.min(rowOffset + PAGE_SIZE, currentUserSeries.size());
+
+	    GSLoggerFactory.getLogger(getClass()).info("Processing {} users [{}..{}) of {}", queryPath, rowOffset, endExclusive,
+		    currentUserSeries.size());
+
+	    for (int i = rowOffset; i < endExclusive; i++) {
+		UserSeries series = currentUserSeries.get(i);
+
+		TRIGGERTimePosition position = userGpsMap.get(series.userId);
+		if (position == null) {
+		    GSLoggerFactory.getLogger(getClass()).debug("No GPS for userID: {} ", series.userId);
+		    continue;
+		}
+
+		for (AGGREGATED_TRIGGER_VARIABLES var : series.variables) {
+		    JSONObject slim = new JSONObject();
+		    slim.put(USER_ID, series.userId);
+		    slim.put(var.getJsonField(), series.sampleValues.get(var));
+
+		    response.addRecord(AggregatedTRIGGERMapper.create(slim, var.name(), queryPath, position, series.begin, series.end));
+		    partialNumbers++;
+		    recordsCount++;
+		}
+	    }
+
+	    GSLoggerFactory.getLogger(getClass()).debug("Current records count: {}", recordsCount);
+
+	    if (TRIGGER_TOKEN == null) {
+		response.setResumptionToken(encodeResumptionToken(searchIndex, rowOffset));
+		return response;
+	    }
+
+	    if (endExclusive < currentUserSeries.size()) {
+		rowOffset = endExclusive;
+		response.setResumptionToken(encodeResumptionToken(searchIndex, rowOffset));
+	    } else {
+		advanceTable(response);
+	    }
+
+	} catch (Exception e) {
+
+	    GSLoggerFactory.getLogger(getClass()).error(e.getMessage(), e);
+	    TRIGGER_TOKEN = null;
+	    getBearerToken();
+	}
+
 	return response;
+    }
+
+    private void parseResumptionToken(String token) {
+
+	int table;
+	int offset;
+	if (token.contains(":")) {
+	    String[] parts = token.split(":");
+	    table = Integer.parseInt(parts[0]);
+	    offset = Integer.parseInt(parts[1]);
+	} else {
+	    table = Integer.parseInt(token);
+	    offset = 0;
+	}
+	if (table != searchIndex || currentUserSeries == null) {
+	    currentUserSeries = null;
+	    currentQueryPath = null;
+	}
+	searchIndex = table;
+	rowOffset = offset;
+    }
+
+    private static String encodeResumptionToken(int table, int offset) {
+
+	return table + ":" + offset;
+    }
+
+    private void ensureCurrentTableLoaded() {
+
+	if (currentUserSeries != null) {
+	    return;
+	}
+
+	currentQueryPath = SEARCH_TERMS[searchIndex];
+	String url = BASE_URL + currentQueryPath + LARGE_LIMIT_PARAM;
+	GSLoggerFactory.getLogger(getClass()).info("Getting " + url);
+	String queryRes = getResponse(url);
+	JSONArray dataArray = queryRes != null ? new JSONArray(queryRes) : new JSONArray();
+	currentUserSeries = aggregateByUser(dataArray, currentQueryPath);
+	rowOffset = Math.min(rowOffset, currentUserSeries.size());
+    }
+
+    /**
+     * Collapses daily API rows into one {@link UserSeries} per user (mean variables only).
+     */
+    private List<UserSeries> aggregateByUser(JSONArray dataArray, String queryPath) {
+
+	Map<String, UserSeries> byUser = new LinkedHashMap<>();
+
+	for (int i = 0; i < dataArray.length(); i++) {
+	    JSONObject obj = dataArray.getJSONObject(i);
+
+	    String userId = obj.optString(USER_ID, null);
+	    String date = obj.optString("date", null);
+	    if (userId == null || date == null || date.isEmpty()) {
+		continue;
+	    }
+	    if (!userGpsMap.containsKey(userId)) {
+		continue;
+	    }
+
+	    LocalDateTime day = LocalDateTime.parse(date + "T00:00:00");
+	    UserSeries series = byUser.computeIfAbsent(userId, UserSeries::new);
+	    if (series.begin == null || day.isBefore(series.begin)) {
+		series.begin = day;
+	    }
+	    if (series.end == null || day.isAfter(series.end)) {
+		series.end = day;
+	    }
+
+	    for (AGGREGATED_TRIGGER_VARIABLES var : AGGREGATED_TRIGGER_VARIABLES.values()) {
+		if (!var.isMean() || !queryPath.equals(var.getTable() + "_daily?")) {
+		    continue;
+		}
+		String field = var.getJsonField();
+		if (!obj.has(field) || obj.isNull(field)) {
+		    continue;
+		}
+		series.variables.add(var);
+		series.sampleValues.put(var, obj.get(field));
+	    }
+	}
+
+	List<UserSeries> list = new ArrayList<>();
+	for (UserSeries series : byUser.values()) {
+	    if (!series.variables.isEmpty() && series.begin != null && series.end != null) {
+		list.add(series);
+	    }
+	}
+	GSLoggerFactory.getLogger(getClass()).info("Aggregated {} users with mean variables from {}", list.size(), queryPath);
+	return list;
+    }
+
+    private void advanceTable(ListRecordsResponse<OriginalMetadata> response) {
+
+	currentUserSeries = null;
+	currentQueryPath = null;
+	rowOffset = 0;
+	searchIndex++;
+	if (searchIndex < SEARCH_TERMS.length) {
+	    response.setResumptionToken(encodeResumptionToken(searchIndex, 0));
+	} else {
+	    resetHarvestState();
+	    response.setResumptionToken(null);
+	}
+    }
+
+    private void resetHarvestState() {
+
+	TRIGGER_TOKEN = null;
+	userGpsMap = new HashMap<>();
+	currentUserSeries = null;
+	currentQueryPath = null;
+	searchIndex = 0;
+	rowOffset = 0;
     }
 
     private void getGPSValues(String response) {
@@ -369,26 +479,26 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
 		    JSONObject obj = dataArray.getJSONObject(i);
 
 		    String userId = obj.optString(USER_ID, null);
-		    if (userId == null) {
+		    String date = obj.optString("date", null);
+		    if (userId == null || date == null || date.isEmpty()) {
 			continue;
 		    }
 
-		    LocalDateTime dateTime = LocalDateTime.parse(obj.getString("date") + "T00:00:00");
+		    LocalDateTime dateTime = LocalDateTime.parse(date + "T00:00:00");
 
 		    double lat = obj.optDouble("latitude_mean", Double.NaN);
 		    double lon = obj.optDouble("longitude_mean", Double.NaN);
 
-		    if (Double.isNaN(lat) || Double.isNaN(lon))
+		    if (Double.isNaN(lat) || Double.isNaN(lon)) {
 			continue;
+		    }
 
 		    TRIGGERTimePosition position = new TRIGGERTimePosition(lon, lat, dateTime);
-
-		    latLonMap.computeIfAbsent(userId, k -> new ArrayList<>()).add(position);
-		}
-
-		// order by date
-		for (List<TRIGGERTimePosition> list : latLonMap.values()) {
-		    list.sort(Comparator.comparing(TRIGGERTimePosition::getDateTime));
+		    TRIGGERTimePosition existing = userGpsMap.get(userId);
+		    // keep the most recent daily GPS point as the station location on the map
+		    if (existing == null || dateTime.isAfter(existing.getDateTime())) {
+			userGpsMap.put(userId, position);
+		    }
 		}
 	    }
 
@@ -396,6 +506,22 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
 	    e.printStackTrace();
 	}
 
+    }
+
+    /**
+     * Per-user summary built from daily rows of one sensor table.
+     */
+    private static class UserSeries {
+
+	private final String userId;
+	private LocalDateTime begin;
+	private LocalDateTime end;
+	private final Set<AGGREGATED_TRIGGER_VARIABLES> variables = EnumSet.noneOf(AGGREGATED_TRIGGER_VARIABLES.class);
+	private final Map<AGGREGATED_TRIGGER_VARIABLES, Object> sampleValues = new HashMap<>();
+
+	private UserSeries(String userId) {
+	    this.userId = userId;
+	}
     }
 
     public static String getBearerToken() {

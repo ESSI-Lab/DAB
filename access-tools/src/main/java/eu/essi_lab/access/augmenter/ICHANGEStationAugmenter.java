@@ -137,8 +137,14 @@ public class ICHANGEStationAugmenter extends ResourceAugmenter<ICHANGEStationAug
 	    // "/*/*:harmonizedMetadata[1]/*:coreMetadata[1]/*:isoMetadata[1]/*:MI_Metadata[1]/*:distributionInfo[1]/*:MD_Distribution[1]/*:transferOptions[2]/*:MD_DigitalTransferOptions[1]/*:onLine[1]/*:CI_OnlineResource[1]/*:linkage[1]/*[1]");
 
 	    String metadataURL = null;
-	    
-	    if(resource.getSource().getEndpoint().contains("trigger-io.difa.unibo.it") || resource.getSource().getEndpoint().contains("aux.ecmwf.int")) {
+
+	    // aggregated-trigger uses its own themeCategory so it does not mix with production trigger WMS
+	    if ("aggregated-trigger".equals(sourceId)) {
+		record.setThemeCategory("test-trigger");
+		metadataURL = "https://gs-service-production.geodab.eu/gs-service/services/essi/view/test-trigger/info?monitoringPoint="
+			+ id;
+	    } else if (resource.getSource().getEndpoint().contains("trigger-io.difa.unibo.it")
+		    || resource.getSource().getEndpoint().contains("aux.ecmwf.int")) {
 		record.setThemeCategory("trigger");
 		metadataURL = "https://gs-service-production.geodab.eu/gs-service/services/essi/view/trigger/info?monitoringPoint=" + id;
 	    } else {
