@@ -59,11 +59,30 @@ public class COGS3SyncProcessor {
 
     private static final String TARGET_EPSG = "EPSG:3857";
 
+    // Natural Earth 1:50m land polygons clipped to the TRIGGER domain (35W-55E, 20N-80N): pixels outside are set to NoData
+    private static final String LAND_MASK_RESOURCE = "trigger/land_mask.geojson";
+    private static final String NODATA_VALUE = "-9999";
+
+    private Path landMask;
+
+    // Errors on single files written in the report: with a broken source there may be hundreds
+    private static final int MAX_REPORTED_ERRORS = 10;
+
+    private TaskReport report = TaskReport.NONE;
+    private int failedFiles;
+
     public COGS3SyncProcessor(S3TransferWrapper s3, String bucketName, String[] variables, String sourceURL) {
 	this.s3 = s3;
 	this.bucketName = bucketName;
 	this.variables = variables;
 	this.sourceURL = sourceURL;
+    }
+
+    /**
+     * Summary of the execution, written in the task status
+     */
+    public void setReport(TaskReport report) {
+	this.report = report;
     }
 
     public void execute() throws Exception {
@@ -82,7 +101,11 @@ public class COGS3SyncProcessor {
 	GSLoggerFactory.getLogger(getClass()).info("Variables: " + Arrays.toString(variables));
 	GSLoggerFactory.getLogger(getClass()).info("Working dir: " + tempWorkDir);
 
+	report.info("Source " + sourceURL + ", bucket " + bucketName + ", variables " + String.join(", ", variables));
+
 	try {
+
+	    landMask = extractLandMask(tempWorkDir);
 
 	    URL listURL = URI.create(sourceURL).toURL();
 	    String user = ConfigurationWrapper.getCredentialsSetting().getTriggerWAFUser().orElse(null);
@@ -100,11 +123,18 @@ public class COGS3SyncProcessor {
 	    List<URL> filteredURLs = filterURLs(tiffUrls);
 
 	    GSLoggerFactory.getLogger(getClass()).info("File to analyze: " + filteredURLs.size());
+	    report.info("Files found: " + allFiles.size() + ", GeoTIFF: " + tiffUrls.size() + ", selected: " + filteredURLs.size());
 
 	    // 2. Download & Process
 	    Downloader downloader = new Downloader();
 	    for (URL url : filteredURLs) {
 		processSingleFile(url, tempWorkDir, downloader, user, pass);
+	    }
+
+	    report.info("Converted " + (filteredURLs.size() - failedFiles) + "/" + filteredURLs.size() + " files" //
+		    + (failedFiles > 0 ? ", " + failedFiles + " errors" : ""));
+	    if (failedFiles > MAX_REPORTED_ERRORS) {
+		report.error("... and " + (failedFiles - MAX_REPORTED_ERRORS) + " more errors, see the GS log");
 	    }
 
 	    // 2. Index Generation
@@ -122,6 +152,26 @@ public class COGS3SyncProcessor {
 
 	    cleanup(tempWorkDir);
 	    variableFilesMap = new HashMap<>();
+	    landMask = null;
+	    failedFiles = 0;
+	}
+    }
+
+    private Path extractLandMask(Path workDir) {
+	try (InputStream in = getClass().getClassLoader().getResourceAsStream(LAND_MASK_RESOURCE)) {
+	    if (in == null) {
+		GSLoggerFactory.getLogger(getClass()).warn("Land mask resource not found, ocean will not be masked: " + LAND_MASK_RESOURCE);
+		report.warn("Land mask resource not found, ocean not masked");
+		return null;
+	    }
+	    Path out = workDir.resolve("land_mask.geojson");
+	    Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
+	    GSLoggerFactory.getLogger(getClass()).info("Land mask ready: " + out);
+	    return out;
+	} catch (IOException e) {
+	    GSLoggerFactory.getLogger(getClass()).warn("Unable to extract land mask, ocean will not be masked: " + e.getMessage());
+	    report.warn("Unable to extract land mask, ocean not masked: " + TaskReport.message(e));
+	    return null;
 	}
     }
 
@@ -171,6 +221,9 @@ public class COGS3SyncProcessor {
 
 	} catch (Exception e) {
 	    GSLoggerFactory.getLogger(getClass()).error("Error on " + originalName + ": " + e.getMessage());
+	    if (++failedFiles <= MAX_REPORTED_ERRORS) {
+		report.error(originalName + ": " + TaskReport.message(e));
+	    }
 	}
     }
 
@@ -180,14 +233,23 @@ public class COGS3SyncProcessor {
 
 	try {
 
-	    ProcessBuilder pb = new ProcessBuilder(
+	    List<String> warpCmd = new ArrayList<>(List.of(
 		    "gdalwarp",
 		    "-s_srs", "EPSG:4326",
 		    "-t_srs", "EPSG:3857",
 		    "-r", "cubic",
 		    "-ot", "Float32",
 		    "-tr", "10000", "10000",
-		    "-tap",
+		    "-tap"));
+
+	    // Ocean mask: pixels outside the land polygons become NoData (transparent in the OpenLayers client).
+	    // CUTLINE_ALL_TOUCHED keeps every pixel touching land, so the coastline is never left uncovered
+	    if (landMask != null) {
+		warpCmd.addAll(List.of("-cutline", landMask.toAbsolutePath().toString(), "-wo", "CUTLINE_ALL_TOUCHED=TRUE", "-dstnodata",
+			NODATA_VALUE));
+	    }
+
+	    warpCmd.addAll(List.of(
 		    "-of", "COG",
 		    "-co", "COMPRESS=DEFLATE",
 		    "-co", "PREDICTOR=2",
@@ -195,7 +257,9 @@ public class COGS3SyncProcessor {
 		    "-co", "OVERVIEWS=IGNORE_EXISTING",
 		    "-co", "RESAMPLING=CUBIC",
 		    input.toAbsolutePath().toString(),
-		    temp.toAbsolutePath().toString());
+		    temp.toAbsolutePath().toString()));
+
+	    ProcessBuilder pb = new ProcessBuilder(warpCmd);
 
 	    GSLoggerFactory.getLogger(getClass()).info("Running GDALWARP: " + String.join(" ", pb.command()));
 
@@ -560,6 +624,13 @@ public class COGS3SyncProcessor {
     private void syncToS3(Path workingDir) {
 	s3.setACLPublicRead(true);
 	for (String var : variables) {
+	    // Without new COGs the published files are kept: they would be deleted and the missing directory would stop the sync
+	    List<String> files = variableFilesMap.getOrDefault(var, List.of());
+	    if (files.isEmpty()) {
+		GSLoggerFactory.getLogger(getClass()).warn("No COG produced for variable " + var + ", the published files are kept");
+		report.warn(var + ": no COG produced, the published files are kept");
+		continue;
+	    }
 	    GSLoggerFactory.getLogger(getClass()).info("Uploading variable: " + var);
 	    String prefix = var + "/";
 	    Path varDir = workingDir.resolve(var);
@@ -570,6 +641,7 @@ public class COGS3SyncProcessor {
 		existing.forEach(o -> keys.add(o.key()));
 		s3.deleteObjects(bucketName, keys);
 	    }
+	    int uploaded = 0;
 	    // Upload files in the var directories
 	    try (DirectoryStream<Path> stream = Files.newDirectoryStream(varDir)) {
 		for (Path localFile : stream) {
@@ -590,14 +662,17 @@ public class COGS3SyncProcessor {
 			GSLoggerFactory.getLogger(getClass()).info("  - Loading: " + s3Key);
 
 			s3.uploadFile(localFile.toAbsolutePath().toString(), bucketName, s3Key, contentType);
+			uploaded++;
 		    }
 		}
 	    } catch (IOException e) {
-		GSLoggerFactory.getLogger(getClass()).info("Error S3 for variable " + var);
+		GSLoggerFactory.getLogger(getClass()).error("Error S3 for variable " + var + ": " + e.getMessage());
 		throw new RuntimeException(e);
 	    }
 
 	    GSLoggerFactory.getLogger(getClass()).info("Completed upload for: " + var);
+	    report.info(var + ": " + files.size() + " COGs, " + formatIsoTime(files.getFirst()) + " -> " + formatIsoTime(files.getLast())
+		    + ", removed " + existing.size() + ", uploaded " + uploaded);
 
 	}
     }
