@@ -108,6 +108,11 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 		BoundingPolygon polygon = iterator.next();
 		List<List<Double>> multiPoints = polygon.getMultiPoints();
 		for (List<Double> m : multiPoints) {
+		    // points are [lat, lon] or [lat, lon, alt]: the altitude is optional (AggregatedTRIGGERMapper does not set it, and
+		    // a trailing null is lost when the metadata is stored)
+		    if (m == null || m.size() < 2 || m.get(0) == null || m.get(1) == null) {
+			continue;
+		    }
 		    Double lat = m.get(0);
 		    Double lon = m.get(1);
 		    if (south == null || lat < south) {
@@ -122,12 +127,14 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 		    if (east == null || lon > east) {
 			east = lon;
 		    }
-		    Double alt = m.get(2);
-		    if (bottom == null || alt < bottom) {
-			bottom = alt;
-		    }
-		    if (top == null || alt > top) {
-			top = alt;
+		    Double alt = m.size() > 2 ? m.get(2) : null;
+		    if (alt != null) {
+			if (bottom == null || alt < bottom) {
+			    bottom = alt;
+			}
+			if (top == null || alt > top) {
+			    top = alt;
+			}
 		    }
 		}
 	    }
@@ -211,7 +218,8 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 	    }
 
 	    List<JSONObject> ret = new ArrayList<>();
-	    ret = getData(online.getLinkage());
+	    ret = getData(online.getLinkage() + "&limit=100000");
+
 	    String identifier = online.getName();
 	    String[] splittedId = identifier.split(":");
 	    String varId = (splittedId.length > 2) ? splittedId[splittedId.length - 1] : splittedId[1];
@@ -292,7 +300,6 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 
 	    List<Double> lats = new ArrayList<>();
 	    List<Double> lons = new ArrayList<>();
-	    List<Double> alts = new ArrayList<>();
 	    List<Long> times = new ArrayList<>();
 	    List<Integer> temperatures = new ArrayList<>();
 
@@ -331,7 +338,6 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 
 			    lats.add(lat.doubleValue());
 			    lons.add(lon.doubleValue());
-			    alts.add(null);
 			    times.add(parsed.getTime());
 			    temperatures.add(valueInteger);
 
@@ -344,7 +350,8 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 		    ucar.ma2.DataType.LONG);
 	    NetCDFVariable<Double> latVariable = new NetCDFVariable<>("lat", lats, "degrees_north", ucar.ma2.DataType.DOUBLE);
 	    NetCDFVariable<Double> lonVariable = new NetCDFVariable<>("lon", lons, "degrees_east", ucar.ma2.DataType.DOUBLE);
-	    NetCDFVariable<Double> altVariable = new NetCDFVariable<>("z", alts, "m", ucar.ma2.DataType.DOUBLE);
+	    // aggregated TRIGGER data has no altitude: the writer supports a trajectory without the altitude variable
+	    NetCDFVariable<Double> altVariable = null;
 	    NetCDFVariable<Integer> temperatureVariable = new NetCDFVariable<>(var.getLabel(), temperatures, units, ucar.ma2.DataType.INT);
 	    temperatureVariable.addAttribute("long_name", var.getLabel());
 	    temperatureVariable.addAttribute("scale_factor", .01);
