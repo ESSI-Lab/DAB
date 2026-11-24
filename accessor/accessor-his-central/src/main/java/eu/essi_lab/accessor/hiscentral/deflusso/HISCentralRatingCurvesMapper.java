@@ -21,6 +21,10 @@ package eu.essi_lab.accessor.hiscentral.deflusso;
  * #L%
  */
 
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Optional;
+
 import org.json.JSONObject;
 
 import eu.essi_lab.iso.datamodel.classes.Citation;
@@ -30,12 +34,15 @@ import eu.essi_lab.iso.datamodel.classes.MIPlatform;
 import eu.essi_lab.iso.datamodel.classes.Online;
 import eu.essi_lab.iso.datamodel.classes.ReferenceSystem;
 import eu.essi_lab.iso.datamodel.classes.ResponsibleParty;
+import eu.essi_lab.iso.datamodel.classes.TemporalExtent;
 import eu.essi_lab.jaxb.common.CommonNameSpaceContext;
 import eu.essi_lab.lib.utils.GSLoggerFactory;
 import eu.essi_lab.lib.utils.StringUtils;
 import eu.essi_lab.model.GSSource;
 import eu.essi_lab.model.exceptions.GSException;
+import eu.essi_lab.model.ratings.RatingCurve;
 import eu.essi_lab.model.ratings.RatingCurves;
+import net.opengis.gml.v_3_2_0.TimeIndeterminateValueType;
 import eu.essi_lab.model.resource.CoreMetadata;
 import eu.essi_lab.model.resource.Dataset;
 import eu.essi_lab.model.resource.GSResource;
@@ -57,6 +64,10 @@ public class HISCentralRatingCurvesMapper extends FileIdentifierMapper {
     public static final String SOURCE_ID_KEY = "source-id";
     public static final String STATION_ID_KEY = "station-id";
     public static final String STATION_NAME_KEY = "station-name";
+    public static final String BEGIN_KEY = "begin";
+    public static final String END_KEY = "end";
+    public static final String LEVEL_SENSOR_KEY = "level-sensor";
+    public static final String DISCHARGE_SENSOR_KEY = "discharge-sensor";
 
     @Override
     public String getSupportedOriginalMetadataSchema() {
@@ -67,7 +78,7 @@ public class HISCentralRatingCurvesMapper extends FileIdentifierMapper {
     /**
      * Builds the lightweight {@link OriginalMetadata} (endpoint + station id/name) consumed by {@link #execMapping}.
      */
-    static OriginalMetadata create(String endpoint, RatingCurves station) {
+    public static OriginalMetadata create(String endpoint, RatingCurves station) {
 
 	OriginalMetadata originalMetadata = new OriginalMetadata();
 	originalMetadata.setSchemeURI(CommonNameSpaceContext.HISCENTRAL_RATING_CURVES_NS_URI);
@@ -79,6 +90,43 @@ public class HISCentralRatingCurvesMapper extends FileIdentifierMapper {
 	}
 	json.put(STATION_ID_KEY, station.getStationIdentifier());
 	json.put(STATION_NAME_KEY, station.getName());
+	if (station.getLevelSensor() != null) {
+	    json.put(LEVEL_SENSOR_KEY, station.getLevelSensor());
+	}
+	if (station.getDischargeSensor() != null) {
+	    json.put(DISCHARGE_SENSOR_KEY, station.getDischargeSensor());
+	}
+
+	//
+	// overall validity period: earliest start, latest end (omitted if a curve is still in use)
+	//
+	Instant begin = null;
+	Instant end = null;
+	boolean open = station.getCurves().isEmpty();
+
+	for (RatingCurve curve : station.getCurves()) {
+
+	    Optional<Instant> curveBegin = curve.getBeginTime()
+		    .or(() -> Optional.ofNullable(curve.getBeginDate()).map(d -> d.atStartOfDay().toInstant(ZoneOffset.UTC)));
+	    Optional<Instant> curveEnd = curve.getEndTime()
+		    .or(() -> Optional.ofNullable(curve.getEndDate()).map(d -> d.atStartOfDay().toInstant(ZoneOffset.UTC)));
+
+	    if (curveBegin.isPresent() && (begin == null || curveBegin.get().isBefore(begin))) {
+		begin = curveBegin.get();
+	    }
+	    if (curveEnd.isEmpty()) {
+		open = true;
+	    } else if (end == null || curveEnd.get().isAfter(end)) {
+		end = curveEnd.get();
+	    }
+	}
+
+	if (begin != null) {
+	    json.put(BEGIN_KEY, begin.toString());
+	    if (!open && end != null) {
+		json.put(END_KEY, end.toString());
+	    }
+	}
 
 	originalMetadata.setMetadata(json.toString(4));
 
@@ -108,6 +156,28 @@ public class HISCentralRatingCurvesMapper extends FileIdentifierMapper {
     }
 
     /**
+     * Reads the level sensor (time series) name from harvested original metadata, if any.
+     */
+    public static String readLevelSensor(OriginalMetadata metadata) {
+
+	if (metadata == null || metadata.getMetadata() == null) {
+	    return null;
+	}
+	return new JSONObject(metadata.getMetadata()).optString(LEVEL_SENSOR_KEY, null);
+    }
+
+    /**
+     * Reads the discharge sensor (time series) name from harvested original metadata, if any.
+     */
+    public static String readDischargeSensor(OriginalMetadata metadata) {
+
+	if (metadata == null || metadata.getMetadata() == null) {
+	    return null;
+	}
+	return new JSONObject(metadata.getMetadata()).optString(DISCHARGE_SENSOR_KEY, null);
+    }
+
+    /**
      * Reads the station name from harvested original metadata.
      */
     public static String readStationName(OriginalMetadata metadata) {
@@ -131,6 +201,10 @@ public class HISCentralRatingCurvesMapper extends FileIdentifierMapper {
 	    String sourceId = json.optString(SOURCE_ID_KEY, null);
 	    String stationId = json.optString(STATION_ID_KEY);
 	    String stationName = json.optString(STATION_NAME_KEY);
+	    String levelSensor = json.optString(LEVEL_SENSOR_KEY, "");
+	    String dischargeSensor = json.optString(DISCHARGE_SENSOR_KEY, "");
+	    boolean hasSensors = !levelSensor.isEmpty() || !dischargeSensor.isEmpty();
+	    String sensors = levelSensor + " / " + dischargeSensor;
 
 	    CoreMetadata coreMetadata = dataset.getHarmonizedMetadata().getCoreMetadata();
 
@@ -140,10 +214,13 @@ public class HISCentralRatingCurvesMapper extends FileIdentifierMapper {
 	    coreMetadata.addDistributionFormat("WaterML 2.0");
 
 	    String title = stationName == null || stationName.isEmpty() ? stationId : stationName;
-	    coreMetadata.getMIMetadata().getDataIdentification().setCitationTitle(title + " - Scala di deflusso");
+	    coreMetadata.getMIMetadata().getDataIdentification()
+		    .setCitationTitle(title + " - Scala di deflusso" + (hasSensors ? " (" + sensors + ")" : ""));
 	    coreMetadata.getMIMetadata().getDataIdentification()
 		    .setAbstract("Rating curve (scala di deflusso) - Nome stazione: " + title + " - Codice stazione: "
-			    + stationId);
+			    + stationId //
+			    + (levelSensor.isEmpty() ? "" : " - Sensore di livello: " + levelSensor) //
+			    + (dischargeSensor.isEmpty() ? "" : " - Sensore di portata: " + dischargeSensor));
 
 	    ResponsibleParty publisherContact = new ResponsibleParty();
 	    publisherContact.setOrganisationName(ORGANIZATION);
@@ -156,6 +233,12 @@ public class HISCentralRatingCurvesMapper extends FileIdentifierMapper {
 	    if (sourceId != null && !sourceId.isEmpty()) {
 		coreMetadata.getMIMetadata().getDataIdentification().addKeyword(sourceId);
 	    }
+	    if (!levelSensor.isEmpty()) {
+		coreMetadata.getMIMetadata().getDataIdentification().addKeyword(levelSensor);
+	    }
+	    if (!dischargeSensor.isEmpty()) {
+		coreMetadata.getMIMetadata().getDataIdentification().addKeyword(dischargeSensor);
+	    }
 
 	    ReferenceSystem referenceSystem = new ReferenceSystem();
 	    referenceSystem.setCode("EPSG:4326");
@@ -163,6 +246,22 @@ public class HISCentralRatingCurvesMapper extends FileIdentifierMapper {
 	    coreMetadata.getMIMetadata().addReferenceSystemInfo(referenceSystem);
 
 	    dataset.getExtensionHandler().setCountry("ITA");
+
+	    //
+	    // validity period of the curves, if known
+	    //
+	    String begin = json.optString(BEGIN_KEY, null);
+	    if (begin != null && !begin.isEmpty()) {
+		TemporalExtent temporalExtent = new TemporalExtent();
+		temporalExtent.setBeginPosition(begin);
+		String end = json.optString(END_KEY, null);
+		if (end != null && !end.isEmpty()) {
+		    temporalExtent.setEndPosition(end);
+		} else {
+		    temporalExtent.setIndeterminateEndPosition(TimeIndeterminateValueType.NOW);
+		}
+		coreMetadata.getDataIdentification().addTemporalExtent(temporalExtent);
+	    }
 
 	    MIPlatform platform = new MIPlatform();
 	    try {
@@ -180,7 +279,9 @@ public class HISCentralRatingCurvesMapper extends FileIdentifierMapper {
 	    platform.setCitation(platformCitation);
 	    coreMetadata.getMIMetadata().addMIPlatform(platform);
 
-	    String resourceIdentifier = generateCode(dataset, stationId);
+	    // one record per station, or per station and sensors pair when the station has several series
+	    String resourceIdentifier = generateCode(dataset,
+		    hasSensors ? stationId + "\u0000" + levelSensor + "\u0000" + dischargeSensor : stationId);
 	    coreMetadata.getMIMetadata().setFileIdentifier(resourceIdentifier);
 	    coreMetadata.getDataIdentification().setResourceIdentifier(resourceIdentifier);
 
@@ -195,8 +296,8 @@ public class HISCentralRatingCurvesMapper extends FileIdentifierMapper {
 	    distribution.addDistributionOnline(download);
 
 	    CoverageDescription coverageDescription = new CoverageDescription();
-	    coverageDescription.setAttributeIdentifier("scala_deflusso");
-	    coverageDescription.setAttributeTitle("Scala di deflusso");
+	    coverageDescription.setAttributeIdentifier("Rating curve");
+	    coverageDescription.setAttributeTitle("Rating curve");
 	    coreMetadata.getMIMetadata().addCoverageDescription(coverageDescription);
 
 	    dataset.getExtensionHandler().setTimeInterpolation(InterpolationType.AVERAGE);

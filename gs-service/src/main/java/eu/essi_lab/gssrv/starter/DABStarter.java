@@ -1352,6 +1352,16 @@ public class DABStarter implements ConfigurationChangeListener {
 	    if (mode == CONFIGURATION || mode == ExecutionMode.MIXED || mode == ExecutionMode.LOCAL_PRODUCTION) {
 
 		SchedulerSupport.getInstance().updateDelayed();
+
+		//
+		// these exec modes schedule the workers, so they also restore the lost jobs of the workers scheduled to
+		// run indefinitely. Not in LOCAL_PRODUCTION: its job store is volatile, so all the workers would be
+		// scheduled
+		//
+		if (mode != ExecutionMode.LOCAL_PRODUCTION) {
+
+		    SchedulingChecker.getInstance().start();
+		}
 	    }
 
 	} catch (SchedulerException e) {

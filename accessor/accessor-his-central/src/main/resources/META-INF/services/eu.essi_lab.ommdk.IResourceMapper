@@ -4,6 +4,7 @@ eu.essi_lab.accessor.hiscentral.marche.HISCentralMarcheMapper
 eu.essi_lab.accessor.hiscentral.friuli.HISCentralFriuliMapper
 eu.essi_lab.accessor.hiscentral.veneto.HISCentralVenetoMapper
 eu.essi_lab.accessor.hiscentral.lazio.HISCentralLazioMapper
+eu.essi_lab.accessor.hiscentral.sicilia.HISCentralSiciliaMapper
 eu.essi_lab.accessor.hiscentral.valdaosta.HISCentralValdaostaMapper
 eu.essi_lab.accessor.hiscentral.piemonte.HISCentralPiemonteMapper
 eu.essi_lab.accessor.hiscentral.liguria.HISCentralLiguriaMapper
@@ -16,3 +17,4 @@ eu.essi_lab.accessor.hiscentral.umbria.HISCentralUmbriaMapper
 eu.essi_lab.accessor.hiscentral.puglia.HISCentralPugliaMapper
 eu.essi_lab.accessor.hiscentral.puglia.arpa.HISCentralARPAPugliaMapper
 eu.essi_lab.accessor.hiscentral.deflusso.HISCentralRatingCurvesMapper
+eu.essi_lab.accessor.hiscentral.lombardia.opendata.HISCentralLombardiaOpenDataMapper

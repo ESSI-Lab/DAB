@@ -5,11 +5,13 @@ eu.essi_lab.gssrv.conf.task.StatisticsTask
 eu.essi_lab.gssrv.conf.task.GEOSSAccessedSourceTask
 eu.essi_lab.gssrv.conf.task.DataHarvesterTask
 eu.essi_lab.gssrv.conf.task.BasicDataHarvesterTask
+eu.essi_lab.gssrv.conf.task.DataCacheSourceRemovalTask
 eu.essi_lab.gssrv.conf.task.ErrorLogsPublisherTask
 eu.essi_lab.gssrv.conf.task.PrivateIdEncoderTask
 eu.essi_lab.gssrv.conf.task.SchedulerJobDataChecker
 eu.essi_lab.gssrv.conf.task.AggregationIdentifiersTask
 eu.essi_lab.gssrv.conf.task.collection.CollectionCreatorTask
+eu.essi_lab.gssrv.conf.task.collection.WISRecordDeletionTask
 eu.essi_lab.gssrv.conf.task.bluecloud.BlueCloudReportTask
 eu.essi_lab.gssrv.conf.task.CorruptedBlobTriggersCleanerTask
 eu.essi_lab.gssrv.conf.task.WISMetadataTask
@@ -23,6 +25,7 @@ eu.essi_lab.gssrv.conf.task.opensearch.OpenSearchMetadataDBInitTask
 eu.essi_lab.gssrv.conf.task.views.ViewManagerTask
 eu.essi_lab.gssrv.conf.task.OSCARTask
 eu.essi_lab.gssrv.conf.task.StationsCreatorTask
+eu.essi_lab.gssrv.conf.task.HISCentralRatingCurvesTask
 eu.essi_lab.gssrv.conf.task.DuplicatedOnlineIdentifiersTask
 eu.essi_lab.gssrv.conf.task.HISCentralShapefileInitializer
 eu.essi_lab.gssrv.conf.task.SourceConnectivityTestTask

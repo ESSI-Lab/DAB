@@ -10,12 +10,12 @@ package eu.essi_lab.gssrv.conf.task.trigger.cimaforecast;
  * it under the terms of the GNU Affero General Public License as published by
  * the Free Software Foundation, either version 3 of the License, or
  * (at your option) any later version.
- *
+ * 
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
- *
+ * 
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  * #L%
@@ -51,7 +51,7 @@ import java.util.Optional;
  * <li>RUN: run to process, 00 or 12; default the latest available run</li>
  * <li>RUN_DATE: day of the run (yyyy-MM-dd), default today (UTC); used with RUN</li>
  * <li>MASK_SEA: false to keep the sea pixels; default true</li>
- * <li>MAX_LEAD_HOUR: last forecast hour, 0-48; default 48</li>
+ * <li>MAX_LEAD_HOUR: last forecast hour, 1-48; default 48 (the run time, hour 0, is never published)</li>
  * <li>DOWNLOAD_MODE: remote (HTTP range requests, with fallback to full) or full (whole file download); default remote</li>
  * </ul>
  * The task should be scheduled every 12 hours, after the publication of the runs (00 UTC run after 03:15 UTC, 12 UTC run after 15:15

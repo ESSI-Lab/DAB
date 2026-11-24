@@ -44,8 +44,18 @@ import org.apache.commons.io.IOUtils;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import eu.essi_lab.access.datacache.DataCacheConnector;
+import eu.essi_lab.access.datacache.DataCacheConnectorFactory;
 import eu.essi_lab.cfga.gs.ConfigurationWrapper;
+import eu.essi_lab.cfga.gs.setting.dc_connector.DataCacheConnectorSetting;
+import eu.essi_lab.profiler.wis.WISRequest.CollectionItems;
 import eu.essi_lab.cfga.gs.setting.SystemSetting.KeyValueOptionKeys;
+import eu.essi_lab.cfga.gs.setting.WIS2Setting;
+import eu.essi_lab.cfga.gs.setting.WIS2Setting.DataNotificationsMode;
+import eu.essi_lab.cfga.gs.setting.WIS2Setting.RecordGranularity;
+import eu.essi_lab.lib.whos.WIS2DataEncoding;
+import eu.essi_lab.lib.whos.WIS2DataPolicy;
+import eu.essi_lab.lib.whos.WIS2HydrologyTopic;
 import eu.essi_lab.iso.datamodel.classes.GeographicBoundingBox;
 import eu.essi_lab.iso.datamodel.ISOMetadata;
 import eu.essi_lab.iso.datamodel.classes.Identification;
@@ -248,6 +258,12 @@ public class WISUtils {
 	properties.put("themes", tArray);
     }
 
+    /**
+     * The temporal reference system of the WCMP2 additional temporal extents (required there by the WCMP2 schema; the
+     * <code>time</code> property has no trs, being always Gregorian)
+     */
+    public static final String GREGORIAN_TRS = "https://www.opengis.net/def/uom/ISO-8601/0/Gregorian";
+
     public static void addTimeInterval(JSONObject feature, String begin, String end) {
 	JSONObject time = new JSONObject();
 	JSONArray timeArray = new JSONArray();
@@ -256,6 +272,39 @@ public class WISUtils {
 	time.put("interval", timeArray);
 	feature.put("time", time);
 
+    }
+
+    /**
+     * WCMP2 allows a single resolution in each temporal extent: the finest resolution is added as
+     * <code>time.resolution</code> and the second finest as <code>additionalExtents.temporal.resolution</code>, with
+     * the same interval as <code>time</code>. Further resolutions are not encoded
+     * 
+     * @param feature a feature with a time interval (see {@link #addTimeInterval(JSONObject, String, String)})
+     * @param resolutions ISO 8601 durations, from the finest
+     */
+    public static void addTimeResolutions(JSONObject feature, List<String> resolutions) {
+
+	JSONObject time = feature.optJSONObject("time");
+	if (time == null || resolutions.isEmpty()) {
+	    return;
+	}
+
+	time.put("resolution", resolutions.get(0));
+
+	if (resolutions.size() > 1) {
+
+	    JSONArray interval = new JSONArray();
+	    interval.put(new JSONArray(time.getJSONArray("interval").toList()));
+
+	    JSONObject temporal = new JSONObject();
+	    temporal.put("interval", interval);
+	    temporal.put("resolution", resolutions.get(1));
+	    temporal.put("trs", GREGORIAN_TRS);
+
+	    JSONObject additionalExtents = new JSONObject();
+	    additionalExtents.put("temporal", temporal);
+	    feature.put("additionalExtents", additionalExtents);
+	}
     }
 
     public static void addKeywords(JSONObject feature, String... keywords) {
@@ -272,22 +321,23 @@ public class WISUtils {
     }
 
     /**
-     * From the metadata identifier (e.g. urn:wmo:md:sourceId:parameterConceptId),
-     * it extracts the sourceId and the parameter URI according to WHOS Hydro
-     * Ontology
+     * From the metadata identifier (e.g. urn:wmo:md:centreId:sourceId:parameterConceptId, see
+     * {@link #getMetadataIdentifier(String, String, String)}), it extracts the sourceId and the parameter concept id
+     * according to WHOS Hydro Ontology (null if the identifier has no parameter)
      * 
      * @param identifier
      * @return
      */
     public static SimpleEntry<String, String> extractSourceAndParameter(String identifier) {
-	identifier = identifier.substring(identifier.indexOf(":") + 1);
-	identifier = identifier.substring(identifier.indexOf(":") + 1);
-	identifier = identifier.substring(identifier.indexOf(":") + 1);
+	// skips urn:wmo:md:centreId:
+	for (int i = 0; i < 4; i++) {
+	    identifier = identifier.substring(identifier.indexOf(":") + 1);
+	}
 	String sourceId = identifier;
 	String parameter = null;
 	if (sourceId.contains(":")) {
-	    sourceId = sourceId.substring(0, sourceId.indexOf(":"));
 	    parameter = sourceId.substring(sourceId.indexOf(":") + 1);
+	    sourceId = sourceId.substring(0, sourceId.indexOf(":"));
 	}
 	SimpleEntry<String, String> ret = new SimpleEntry<>(sourceId, parameter);
 	return ret;
@@ -316,32 +366,55 @@ public class WISUtils {
     }
 
     public static final String DEFAULT_PUBLISHER = "CNR-ITIAm";
-    public static final String DEFAULT_HOSTNAME = "https://production.whos-dab.eu";
-    public static final String DEFAULT_CENTRE_ID = "it-cnr-itiam-whos-dab";
     public static final String DEFAULT_GENERATED_BY = "WHOS DAB";
+    public static final String DEFAULT_TOKEN_REQUEST_CONTACT = "whos@wmo.int";
 
     /**
      * @return the organization added as publisher to the WIS2 metadata records
      */
     public static String getPublisher() {
 
-	return getWISOption(KeyValueOptionKeys.WIS_PUBLISHER, DEFAULT_PUBLISHER);
+	return getWISOption(ConfigurationWrapper.getWIS2Setting().getPublisher(), KeyValueOptionKeys.WIS_PUBLISHER, DEFAULT_PUBLISHER);
     }
 
     /**
-     * @return the base URL of the links in the WIS2 notification messages
+     * The hostname has no default value: a default one would make every DAB deployment link its WIS2 records and
+     * notification messages to the same host
+     *
+     * @return the base URL of the links in the WIS2 metadata records and notification messages
+     * @throws IllegalStateException if the hostname is configured neither in the WIS2 setting nor in the legacy
+     *         key-value options
      */
     public static String getHostname() {
 
-	return getWISOption(KeyValueOptionKeys.WIS_HOSTNAME, DEFAULT_HOSTNAME);
+	String hostname = getWISOption(ConfigurationWrapper.getWIS2Setting().getHostname(), KeyValueOptionKeys.WIS_HOSTNAME, null);
+
+	if (hostname == null || hostname.isBlank()) {
+
+	    throw new IllegalStateException("WIS2 hostname not configured: set it in the WIS2 setting");
+	}
+
+	return hostname.trim();
     }
 
     /**
+     * The centre id has no default value: it identifies the publishing WIS2 centre, so a default one would make every
+     * DAB deployment publish (topics and metadata identifiers) on behalf of the same centre
+     *
      * @return the WIS2 centre id, used in topics and metadata identifiers
+     * @throws IllegalStateException if the centre id is configured neither in the WIS2 setting nor in the legacy
+     *         key-value options
      */
     public static String getCentreId() {
 
-	return getWISOption(KeyValueOptionKeys.WIS_CENTRE_ID, DEFAULT_CENTRE_ID);
+	String centreId = getWISOption(ConfigurationWrapper.getWIS2Setting().getCentreId(), KeyValueOptionKeys.WIS_CENTRE_ID, null);
+
+	if (centreId == null || centreId.isBlank()) {
+
+	    throw new IllegalStateException("WIS2 centre id not configured: set it in the WIS2 setting");
+	}
+
+	return centreId.trim();
     }
 
     /**
@@ -349,17 +422,227 @@ public class WISUtils {
      */
     public static String getGeneratedBy() {
 
-	return getWISOption(KeyValueOptionKeys.WIS_GENERATED_BY, DEFAULT_GENERATED_BY);
+	return getWISOption(ConfigurationWrapper.getWIS2Setting().getGeneratedBy(), KeyValueOptionKeys.WIS_GENERATED_BY, DEFAULT_GENERATED_BY);
     }
 
     /**
-     * @return the value of the given system settings key-value option, or <code>defaultValue</code> if missing
+     * @return the data cache connector, initialized from the configuration if not yet available
+     * @throws Exception
      */
-    private static String getWISOption(KeyValueOptionKeys key, String defaultValue) {
+    public static DataCacheConnector getDataCacheConnector() throws Exception {
 
-	return ConfigurationWrapper.getSystemSettings().getKeyValueOptions().//
-		map(p -> p.getProperty(key.getLabel())).//
-		orElse(defaultValue);
+	DataCacheConnector dataCacheConnector = DataCacheConnectorFactory.getDataCacheConnector();
+
+	if (dataCacheConnector == null) {
+	    DataCacheConnectorSetting setting = ConfigurationWrapper.getDataCacheConnectorSetting();
+	    dataCacheConnector = DataCacheConnectorFactory.newDataCacheConnector(setting);
+	    String cachedDays = setting.getOptionValue(DataCacheConnector.CACHED_DAYS).get();
+	    String flushInterval = setting.getOptionValue(DataCacheConnector.FLUSH_INTERVAL_MS).get();
+	    String maxBulkSize = setting.getOptionValue(DataCacheConnector.MAX_BULK_SIZE).get();
+	    dataCacheConnector.configure(DataCacheConnector.MAX_BULK_SIZE, maxBulkSize);
+	    dataCacheConnector.configure(DataCacheConnector.FLUSH_INTERVAL_MS, flushInterval);
+	    dataCacheConnector.configure(DataCacheConnector.CACHED_DAYS, cachedDays);
+	    DataCacheConnectorFactory.setDataCacheConnector(dataCacheConnector);
+	}
+
+	return dataCacheConnector;
+    }
+
+    /**
+     * @return what each published WCMP2 record describes
+     */
+    public static RecordGranularity getRecordGranularity() {
+
+	return ConfigurationWrapper.getWIS2Setting().getRecordGranularity();
+    }
+
+    /**
+     * @param sourceId
+     * @param observedPropertyURI the harmonized observed property of the described data, possibly null
+     * @return the identifier of the WCMP2 record describing the data of the given source and observed property,
+     *         according to the configured {@link RecordGranularity}
+     */
+    public static String getMetadataIdentifier(String sourceId, String observedPropertyURI) {
+
+	String propertyURI = getRecordGranularity() == RecordGranularity.OBSERVED_PROPERTY ? observedPropertyURI : null;
+
+	return getMetadataIdentifier(getCentreId(), sourceId, propertyURI);
+    }
+
+    /**
+     * @param centreId
+     * @param sourceId
+     * @param observedPropertyURI if not null, the identifier is the one of the record of this observed property of the
+     *        source
+     * @return <code>urn:wmo:md:{centre-id}:{source-id}</code> or, with an observed property,
+     *         <code>urn:wmo:md:{centre-id}:{source-id}:{property-id}</code>, where the property id is the last segment
+     *         of the property URI (e.g. 11 for http://hydro.geodab.eu/hydro-ontology/concept/11)
+     */
+    public static String getMetadataIdentifier(String centreId, String sourceId, String observedPropertyURI) {
+
+	String id = "urn:wmo:md:" + centreId + ":" + sourceId;
+
+	if (observedPropertyURI == null || observedPropertyURI.isBlank()) {
+
+	    return id;
+	}
+
+	String uri = observedPropertyURI.trim().replaceAll("/+$", "");
+	String propertyId = uri.substring(uri.lastIndexOf('/') + 1).replaceAll("[^A-Za-z0-9._-]", "_");
+
+	return id + ":" + propertyId;
+    }
+
+    /**
+     * @param viewId
+     * @param itemId
+     * @param encoding
+     * @return the URL of the cached data item with the given identifier, in the given encoding
+     */
+    public static String getDataItemUrl(String viewId, String itemId, WIS2DataEncoding encoding) {
+
+	return getServiceUrl(viewId) + "/collections/" + CollectionItems.OBSERVATIONS.getName() + "/items/" + itemId + "?f="
+		+ encoding.getId();
+    }
+
+    /**
+     * @return the identifier of the view through which the WIS2 records and data are served, if configured
+     */
+    public static Optional<String> getViewId() {
+
+	return ConfigurationWrapper.getWIS2Setting().getViewId();
+    }
+
+    /**
+     * @return the e-mail address of the publisher of the WIS2 metadata records
+     */
+    public static Optional<String> getPublisherEmail() {
+
+	return ConfigurationWrapper.getWIS2Setting().getPublisherEmail();
+    }
+
+    /**
+     * @param organization
+     * @param email possibly null
+     * @param role
+     * @return a WCMP2 contact
+     */
+    public static JSONObject getContact(String organization, String email, String role) {
+
+	JSONObject contact = new JSONObject();
+	contact.put("organization", organization);
+	if (email != null && !email.isBlank()) {
+	    JSONObject emailObject = new JSONObject();
+	    emailObject.put("value", email.trim());
+	    JSONArray emails = new JSONArray();
+	    emails.put(emailObject);
+	    contact.put("emails", emails);
+	}
+	JSONArray roles = new JSONArray();
+	roles.put(role);
+	contact.put("roles", roles);
+	return contact;
+    }
+
+    /**
+     * @return the contact to request the token needed by the authenticated APIs
+     */
+    public static String getTokenRequestContact() {
+
+	return ConfigurationWrapper.getWIS2Setting().getTokenRequestContact().orElse(DEFAULT_TOKEN_REQUEST_CONTACT);
+    }
+
+    /**
+     * @return
+     */
+    public static DataNotificationsMode getDataNotificationsMode() {
+
+	return ConfigurationWrapper.getWIS2Setting().getDataNotificationsMode();
+    }
+
+    /**
+     * @param sourceId
+     * @return the WMO data policy of the data of the given source, as declared by its WCMP2 record: the core sources
+     *         are declared as such only when the data notifications are advertised (see
+     *         {@link DataNotificationsMode#isAdvertised()})
+     */
+    public static WIS2DataPolicy getDataPolicy(String sourceId) {
+
+	WIS2Setting setting = ConfigurationWrapper.getWIS2Setting();
+
+	return setting.isCoreSource(sourceId) && setting.getDataNotificationsMode().isAdvertised() ? WIS2DataPolicy.CORE
+		: WIS2DataPolicy.RECOMMENDED;
+    }
+
+    /**
+     * @param sourceId
+     * @return true if the data of the given source are notified and served without authentication: the source is a core
+     *         source and the data notifications are not disabled
+     */
+    public static boolean isCoreDataPublished(String sourceId) {
+
+	WIS2Setting setting = ConfigurationWrapper.getWIS2Setting();
+
+	return setting.isCoreSource(sourceId) && setting.getDataNotificationsMode() != DataNotificationsMode.DISABLED;
+    }
+
+    /**
+     * @param topic
+     * @return the topic advertised in the WCMP2 records of the core sources for the given topic, according to the data
+     *         notifications mode: the experimental or the official topic, or none if the data notifications are not
+     *         advertised
+     */
+    public static Optional<String> getAdvertisedTopic(WIS2HydrologyTopic topic) {
+
+	return switch (getDataNotificationsMode()) {
+	case EXPERIMENTAL -> Optional.of(topic.getExperimentalTopic(getCentreId(), WIS2DataPolicy.CORE));
+	case OPERATIONAL -> Optional.of(topic.getTopic(getCentreId(), WIS2DataPolicy.CORE));
+	default -> Optional.empty();
+	};
+    }
+
+    /**
+     * @param topic
+     * @return the topic where the data notifications of the given topic are published, according to the data
+     *         notifications mode: the advertised topic, or the official topic under the private topic prefix, or none
+     *         if the data notifications are disabled
+     */
+    public static Optional<String> getPublicationTopic(WIS2HydrologyTopic topic) {
+
+	return switch (getDataNotificationsMode()) {
+	case DISABLED -> Optional.empty();
+	case DRY_RUN, PRIVATE -> Optional.of(WIS2HydrologyTopic.withPrefix(topic.getTopic(getCentreId(), WIS2DataPolicy.CORE),
+		ConfigurationWrapper.getWIS2Setting().getPrivateTopicPrefix()));
+	default -> getAdvertisedTopic(topic);
+	};
+    }
+
+    /**
+     * @return the URL of the WIS2 MQTT broker where the data notifications can be subscribed (without credentials), if
+     *         configured
+     */
+    public static Optional<String> getBrokerUrl() {
+
+	return ConfigurationWrapper.getSystemSettings().getWis2MqttBroker().map(broker -> {
+
+	    int port = broker.getPort().get();
+	    String scheme = port == 1883 ? "mqtt" : "mqtts";
+
+	    return scheme + "://" + broker.getHost().get() + ":" + port;
+	});
+    }
+
+    /**
+     * @return the given WIS2 setting option, or the value of the given legacy system settings key-value option, or
+     *         <code>defaultValue</code> if both are missing
+     */
+    private static String getWISOption(Optional<String> option, KeyValueOptionKeys legacyKey, String defaultValue) {
+
+	return option.orElseGet(() -> ConfigurationWrapper.getSystemSettings().getKeyValueOptions().//
+		map(p -> p.getProperty(legacyKey.getLabel())).//
+		filter(value -> !value.isBlank()).//
+		map(String::trim).//
+		orElse(defaultValue));
     }
 
     public static JSONObject mapFeature(GSResource resource) throws GSException {
@@ -385,6 +668,7 @@ public class WISUtils {
 	TemporalExtent temporalExtent = resource.getHarmonizedMetadata().getCoreMetadata().getTemporalExtent();
 	if (temporalExtent != null) {
 	    WISUtils.addTimeInterval(feature, temporalExtent.getBeginPosition(), temporalExtent.getEndPosition());
+	    WISUtils.addTimeResolutions(feature, resource.getExtensionHandler().getWISTimeResolutions());
 	}
 
 	Iterator<Keywords> keywords = resource.getHarmonizedMetadata().getCoreMetadata().getDataIdentification().getKeywords();
@@ -451,20 +735,14 @@ public class WISUtils {
 	JSONArray contacts = new JSONArray();
 	properties.put("contacts", contacts);
 	for (ResponsibleParty party : parties) {
-	    JSONObject contact = new JSONObject();
-	    contact.put("organization", party.getOrganisationName());
-	    JSONArray roles = new JSONArray();
-	    roles.put("host");
-	    contact.put("roles", roles);
-	    contacts.put(contact);
+	    String email = null;
+	    if (party.getContact() != null && party.getContact().getAddress() != null) {
+		email = party.getContact().getAddress().getElectronicMailAddress();
+	    }
+	    contacts.put(getContact(party.getOrganisationName(), email, "host"));
 	}
-	JSONObject cnr = new JSONObject();
-	cnr.put("organization", getPublisher());
-	JSONArray cnrRoles = new JSONArray();
-	cnrRoles.put("publisher");
-	cnr.put("roles", cnrRoles);
-	contacts.put(cnr);
-	properties.put("wmo:dataPolicy", "recommended");
+	contacts.put(getContact(getPublisher(), getPublisherEmail().orElse(null), "publisher"));
+	properties.put("wmo:dataPolicy", getDataPolicy(resource.getSource().getUniqueIdentifier()).getId());
 	if (resource.getSource().getUniqueIdentifier().equals("argentina-ina")) {
 	    String url = "https://creativecommons.org/licenses/by/4.0/";
 	    WISUtils.addLink(feature, "text/html", "license", "CC BY 4.0", url);
@@ -567,34 +845,128 @@ public class WISUtils {
 	String id = feature.getString("id");
 	WISUtils.addLink(feature, "application/json", "canonical", id, getRecordUrl(getServiceUrl(viewId), id));
 
-	addDataAccessLinks(feature, resource.getSource(), viewId);
+	addDataAccessLinks(feature, resource, viewId);
+
+	addDataNotificationLinks(feature, resource);
 
 	return feature;
     }
 
     /**
-     * Adds the links to the DAB OM API, providing access to the stations and the time series of the given source
+     * The data notification property with the identifier of the feature of interest (station) of the notified value
+     */
+    public static final String DATA_NOTIFICATION_FEATURE_OF_INTEREST = "featureOfInterest";
+
+    /**
+     * The data notification property with the URI of the observed property of the notified value
+     */
+    public static final String DATA_NOTIFICATION_OBSERVED_PROPERTY = "observedProperty";
+
+    /**
+     * Adds a link to subscribe to the data notifications for each WIS2 data topic of the given resource, with filters
+     * on the feature of interest and on the observed property of the notified values (no filter is declared on
+     * <code>metadata_id</code>, being a property required by the WIS2 notification message). If the record describes a
+     * single observed property (see {@link eu.essi_lab.model.resource.ExtensionHandler#getWISObservedProperty()}), the observed property filter
+     * is constant
      * 
      * @param feature
-     * @param source
+     * @param resource
+     */
+    private static void addDataNotificationLinks(JSONObject feature, GSResource resource) {
+
+	List<String> topics = resource.getExtensionHandler().getWISDataTopics();
+	if (topics.isEmpty()) {
+	    return;
+	}
+
+	Optional<String> brokerUrl = getBrokerUrl();
+	if (brokerUrl.isEmpty()) {
+	    GSLoggerFactory.getLogger(WISUtils.class).warn("WIS2 MQTT broker not configured, data notification links not added to {}",
+		    feature.getString("id"));
+	    return;
+	}
+
+	for (String topic : topics) {
+
+	    JSONObject link = new JSONObject();
+	    link.put("rel", "items");
+	    link.put("type", "application/geo+json");
+	    link.put("title", "Data notifications");
+	    link.put("href", brokerUrl.get());
+	    link.put("channel", topic);
+
+	    JSONObject featureOfInterest = new JSONObject();
+	    featureOfInterest.put("type", "string");
+	    featureOfInterest.put("title", "Feature of interest");
+	    featureOfInterest.put("description", "The identifier of the station (monitoring point) of the notified value");
+
+	    JSONObject observedProperty = new JSONObject();
+	    observedProperty.put("type", "string");
+	    observedProperty.put("format", "uri");
+	    observedProperty.put("title", "Observed property");
+	    observedProperty.put("description", "The URI of the harmonized observed property of the notified value");
+	    // a record for each observed property: all its data notifications have the same observed property
+	    resource.getExtensionHandler().getWISObservedProperty().ifPresent(uri -> observedProperty.put("const", uri));
+
+	    JSONObject filters = new JSONObject();
+	    filters.put(DATA_NOTIFICATION_FEATURE_OF_INTEREST, featureOfInterest);
+	    filters.put(DATA_NOTIFICATION_OBSERVED_PROPERTY, observedProperty);
+	    link.put("filters", filters);
+
+	    addLink(feature.getJSONArray("links"), link);
+	}
+    }
+
+    /**
+     * Adds the links to the DAB OM API, providing access to the stations and the time series of the source of the
+     * given resource. If the record describes a single observed property (see
+     * {@link eu.essi_lab.model.resource.ExtensionHandler#getWISObservedProperty()}), the links are also filtered by
+     * the URI of that observed property
+     *
+     * @param feature
+     * @param resource
      * @param viewId
      */
-    private static void addDataAccessLinks(JSONObject feature, GSSource source, String viewId) {
+    private static void addDataAccessLinks(JSONObject feature, GSResource resource, String viewId) {
 
+	GSSource source = resource.getSource();
 	if (source == null) {
 	    return;
 	}
 
 	String label = source.getLabel() != null ? source.getLabel() : source.getUniqueIdentifier();
 	String omApi = getViewUrl(viewId) + "/om-api";
-	String provider = "?provider=" + URLEncoder.encode(source.getUniqueIdentifier(), StandardCharsets.UTF_8);
+	String query = "?provider=" + URLEncoder.encode(source.getUniqueIdentifier(), StandardCharsets.UTF_8);
 
-	WISUtils.addLink(feature, "application/json", "data", "Stations of " + label + " (DAB OM API)",
-		omApi + "/features" + provider);
+	String stations = "Stations";
+	String timeSeries = "Time series";
+
+	Optional<String> observedProperty = resource.getExtensionHandler().getWISObservedProperty();
+	if (observedProperty.isPresent()) {
+	    String uri = observedProperty.get();
+	    query += "&observedPropertyUri=" + URLEncoder.encode(uri, StandardCharsets.UTF_8);
+
+	    String propertyLabel = uri;
+	    SKOSConcept concept = new WHOSOntology().getConcept(uri);
+	    if (concept != null) {
+		String preferred = concept.getPreferredLabel("en");
+		if (preferred != null && !preferred.isBlank()) {
+		    propertyLabel = preferred;
+		}
+	    }
+	    // e.g. "Discharge time series of <source>"
+	    stations = propertyLabel + " stations";
+	    timeSeries = propertyLabel + " time series";
+	}
+
+	// WCMP2 link relation selection: "stations" for a link to numerous stations on which the dataset is based,
+	// "items" for a single link providing numerous data granules (here, the time series)
+	WISUtils.addLink(feature, "application/json", "stations", stations + " of " + label + " (DAB OM API)",
+		omApi + "/features" + query);
 	addTokenSecurity(feature);
 
-	WISUtils.addLink(feature, "application/json", "data", "Time series of " + label + " (DAB OM API)",
-		omApi + "/observations" + provider);
+	WISUtils.addLink(feature, "application/json", "items", timeSeries + " of " + label + " (DAB OM API)",
+		omApi + "/observations" + query);
 	addTokenSecurity(feature);
 
 	WISUtils.addLink(feature, "text/html", "service-doc", "DAB OM API documentation", getHostname() + "/gs-service/om-api/whos.html");
@@ -638,11 +1010,6 @@ public class WISUtils {
     }
 
     /**
-     * Contact to request the token needed by the DAB OM API
-     */
-    public static final String TOKEN_REQUEST_CONTACT = "whos@wmo.int";
-
-    /**
      * Adds to the last link of the given feature the description of the token based access control of the DAB OM API
      * (an OpenAPI API key security scheme, the token is accepted as <code>token</code> query parameter)
      * 
@@ -659,7 +1026,7 @@ public class WISUtils {
 	scheme.put("name", "token");
 	scheme.put("description",
 		"Access requires a WHOS token, to be provided as 'token' query parameter. To request a token, please contact the WHOS Secretariat at "
-			+ TOKEN_REQUEST_CONTACT);
+			+ getTokenRequestContact());
 
 	JSONObject security = new JSONObject();
 	security.put("default", scheme);

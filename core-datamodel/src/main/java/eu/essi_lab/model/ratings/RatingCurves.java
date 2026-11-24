@@ -23,6 +23,7 @@ package eu.essi_lab.model.ratings;
 
 import java.io.PrintStream;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -37,6 +38,8 @@ public class RatingCurves {
     private String stationIdentifier;
     private String name;
     private String sourceId;
+    private String levelSensor;
+    private String dischargeSensor;
 
     public RatingCurves() {
 	this(new ArrayList<>());
@@ -80,6 +83,37 @@ public class RatingCurves {
     }
 
     /**
+     * Name of the level sensor (time series) the curves apply to, if a station has more than one series (e.g.
+     * {@code Livello idrometrico 1})
+     */
+    public String getLevelSensor() {
+	return levelSensor;
+    }
+
+    public void setLevelSensor(String levelSensor) {
+	this.levelSensor = levelSensor;
+    }
+
+    /**
+     * Name of the discharge sensor (time series) computed by the curves, if a station has more than one series (e.g.
+     * {@code Portata 1})
+     */
+    public String getDischargeSensor() {
+	return dischargeSensor;
+    }
+
+    public void setDischargeSensor(String dischargeSensor) {
+	this.dischargeSensor = dischargeSensor;
+    }
+
+    /**
+     * @return true if level or discharge sensor is set
+     */
+    public boolean hasSensors() {
+	return (levelSensor != null && !levelSensor.isEmpty()) || (dischargeSensor != null && !dischargeSensor.isEmpty());
+    }
+
+    /**
      * Prints this station's rating curves (formula ranges and generated points) to {@code System.out}.
      */
     public void print() {
@@ -91,9 +125,12 @@ public class RatingCurves {
      */
     public void print(PrintStream out) {
 
-	out.println("Station: " + stationIdentifier + " - " + name + (sourceId != null ? " [" + sourceId + "]" : ""));
+	out.println("Station: " + stationIdentifier + " - " + name + (sourceId != null ? " [" + sourceId + "]" : "")
+		+ (hasSensors() ? " sensors: " + levelSensor + " -> " + dischargeSensor : ""));
 	for (RatingCurve curve : curves) {
 	    Formula formula = curve.getFormula();
+	    out.println("  Validity: " + curve.getBeginTime().map(Object::toString).orElse(String.valueOf(curve.getBeginDate())) + " / "
+		    + curve.getEndTime().map(Object::toString).orElse(curve.getEndDate() == null ? "now" : curve.getEndDate().toString()));
 	    if (formula != null && !formula.isEmpty()) {
 		out.println("  Formula:");
 		for (FormulaRange range : formula.getRanges()) {
@@ -140,7 +177,11 @@ public class RatingCurves {
 	xml.append("http://schemas.opengis.net/waterml/part2/1.0/waterml2-part2.xsd\"\n");
 	xml.append("  gml:id=\"conversion-group-1\">\n");
 	
-	xml.append("  <gml:description>Rating curves conversion group</gml:description>\n");
+	xml.append("  <gml:description>Rating curves conversion group");
+	if (hasSensors()) {
+	    xml.append(" - level sensor: ").append(escape(levelSensor)).append(", discharge sensor: ").append(escape(dischargeSensor));
+	}
+	xml.append("</gml:description>\n");
 	xml.append("  <rgs:monitoringPoint></rgs:monitoringPoint>\n");
 	xml.append("  <rgs:fullConversion>false</rgs:fullConversion>\n");
 	
@@ -155,7 +196,8 @@ public class RatingCurves {
 	    LocalDate beginDate = curve.getBeginDate() != null ? curve.getBeginDate() : LocalDate.now();
 	    xml.append("      <rgs:periodStart>\n");
 	    xml.append("        <gml:TimeInstant gml:id=\"ti-start-").append(curveIndex).append("\">\n");
-	    xml.append("          <gml:timePosition>").append(beginDate.format(dateFormatter)).append("</gml:timePosition>\n");
+	    String begin = curve.getBeginTime().map(Instant::toString).orElse(beginDate.format(dateFormatter));
+	    xml.append("          <gml:timePosition>").append(begin).append("</gml:timePosition>\n");
 	    xml.append("        </gml:TimeInstant>\n");
 	    xml.append("      </rgs:periodStart>\n");
 	    
@@ -163,7 +205,8 @@ public class RatingCurves {
 	    xml.append("      <rgs:periodEnd>\n");
 	    xml.append("        <gml:TimeInstant gml:id=\"ti-end-").append(curveIndex).append("\">\n");
 	    if (curve.getEndDate() != null) {
-		xml.append("          <gml:timePosition>").append(curve.getEndDate().format(dateFormatter)).append("</gml:timePosition>\n");
+		String end = curve.getEndTime().map(Instant::toString).orElse(curve.getEndDate().format(dateFormatter));
+		xml.append("          <gml:timePosition>").append(end).append("</gml:timePosition>\n");
 	    } else {
 		xml.append("          <gml:timePosition indeterminatePosition=\"now\">now</gml:timePosition>\n");
 	    }
@@ -220,6 +263,13 @@ public class RatingCurves {
 	xml.append("</rgs:ConversionGroup>\n");
 	
 	return xml.toString();
+    }
+
+    private static String escape(String value) {
+	if (value == null) {
+	    return "";
+	}
+	return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     public static void main(String[] args) {

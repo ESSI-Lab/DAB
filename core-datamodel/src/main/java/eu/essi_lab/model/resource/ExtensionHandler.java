@@ -50,6 +50,9 @@ public class ExtensionHandler implements PropertiesAdapter<ExtensionHandler> {
 
     private static final String MAG_LEVEL = "magLevel";
     private static final String ORIGINATOR_ORGANISATION_IDENTIFIER = "OriginatorOrganisationIdentifier";
+    private static final String WIS_DATA_TOPIC = "WISDataTopic";
+    private static final String WIS_TIME_RESOLUTION = "WISTimeResolution";
+    private static final String WIS_OBSERVED_PROPERTY = "WISObservedProperty";
     private static final String ORIGINATOR_ORGANISATION_DESCRIPTION = "OriginatorOrganisationDescription";
     private static final String FEDEO_SECOND_LEVEL_TEMPLATE = "fedeoSecondLevel";
     private static final String STAC_SECOND_LEVEL_TEMPLATE = "STACSecondLevel";
@@ -818,6 +821,94 @@ public class ExtensionHandler implements PropertiesAdapter<ExtensionHandler> {
 
 	    GSLoggerFactory.getLogger(getClass()).error(e.getMessage(), e);
 	}
+	return Optional.empty();
+    }
+
+    /**
+     * @param topic a WIS2 topic where the data notifications of this resource are published
+     */
+    public void addWISDataTopic(String topic) {
+	try {
+	    this.metadata.append(WIS_DATA_TOPIC, topic);
+	} catch (Exception e) {
+
+	    GSLoggerFactory.getLogger(getClass()).error(e.getMessage(), e);
+	}
+    }
+
+    /**
+     * @return the WIS2 topics where the data notifications of this resource are published
+     */
+    public List<String> getWISDataTopics() {
+	try {
+	    return this.metadata.getTextContents(WIS_DATA_TOPIC);
+	} catch (XPathExpressionException e) {
+
+	    GSLoggerFactory.getLogger(getClass()).error(e.getMessage(), e);
+	}
+
+	return new ArrayList<>();
+    }
+
+    /**
+     * @param resolution an ISO 8601 duration, one of the time resolutions of the datasets described by this resource.
+     *        Resolutions are expected to be added from the finest
+     */
+    public void addWISTimeResolution(String resolution) {
+	try {
+	    this.metadata.append(WIS_TIME_RESOLUTION, resolution);
+	} catch (Exception e) {
+
+	    GSLoggerFactory.getLogger(getClass()).error(e.getMessage(), e);
+	}
+    }
+
+    /**
+     * @return the time resolutions of the datasets described by this resource, as ISO 8601 durations, in the order
+     *         they were added (from the finest)
+     */
+    public List<String> getWISTimeResolutions() {
+	try {
+	    return this.metadata.getTextContents(WIS_TIME_RESOLUTION);
+	} catch (XPathExpressionException e) {
+
+	    GSLoggerFactory.getLogger(getClass()).error(e.getMessage(), e);
+	}
+
+	return new ArrayList<>();
+    }
+
+    /**
+     * @param uri the harmonized observed property URI of all the data described by this WIS2 record, set when one
+     *        record is generated for each observed property. Unlike {@link #setObservedPropertyURI(String)}, it holds
+     *        exactly the URI carried by the data notifications of the record
+     */
+    public void setWISObservedProperty(String uri) {
+	if (getWISObservedProperty().isPresent()) {
+	    GSLoggerFactory.getLogger(getClass()).warn("WIS observed property already set, {} ignored", uri);
+	    return;
+	}
+	try {
+	    this.metadata.append(WIS_OBSERVED_PROPERTY, uri);
+	} catch (Exception e) {
+
+	    GSLoggerFactory.getLogger(getClass()).error(e.getMessage(), e);
+	}
+    }
+
+    /**
+     * @return the harmonized observed property URI of all the data described by this WIS2 record, if one record is
+     *         generated for each observed property
+     */
+    public Optional<String> getWISObservedProperty() {
+	try {
+	    List<String> values = this.metadata.getTextContents(WIS_OBSERVED_PROPERTY);
+	    return values.isEmpty() ? Optional.empty() : Optional.ofNullable(values.get(0));
+	} catch (XPathExpressionException e) {
+
+	    GSLoggerFactory.getLogger(getClass()).error(e.getMessage(), e);
+	}
+
 	return Optional.empty();
     }
 

@@ -4,6 +4,7 @@ eu.essi_lab.downloader.hiscentral.HISCentralEmiliaDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralEmiliaSimcDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralFriuliDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralLazioDownloader
+eu.essi_lab.downloader.hiscentral.HISCentralSiciliaDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralLiguriaDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralLombardiaDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralMarcheDownloader
@@ -20,3 +21,5 @@ eu.essi_lab.downloader.hiscentral.HISCentralPiemonteScaleDeflussoDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralMarcheScaleDeflussoDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralRatingCurvesDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralSardegnaScaleDeflussoDownloader
+eu.essi_lab.downloader.hiscentral.HISCentralLombardiaOpenDataDownloader
+eu.essi_lab.downloader.hiscentral.HISCentralLombardiaOpenDataScaleDeflussoDownloader

@@ -1,6 +1,7 @@
 package eu.essi_lab.gssrv.conf.task.collection;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.EnumMap;
 
 /*-
@@ -39,13 +40,12 @@ import eu.essi_lab.api.database.DatabaseFolder.FolderEntry;
 import eu.essi_lab.api.database.SourceStorageProvider;
 import eu.essi_lab.api.database.factory.DatabaseProviderFactory;
 import eu.essi_lab.cfga.gs.ConfigurationWrapper;
-import eu.essi_lab.cfga.gs.setting.MQTTBrokerSetting;
+import eu.essi_lab.cfga.gs.setting.WIS2Setting.RecordGranularity;
 import eu.essi_lab.cfga.gs.task.AbstractEmbeddedTask;
 import eu.essi_lab.cfga.gs.task.OptionsKey;
 import eu.essi_lab.cfga.scheduler.SchedulerJobStatus;
 import eu.essi_lab.indexes.IndexedElementsWriter;
 import eu.essi_lab.iso.datamodel.classes.GeographicBoundingBox;
-import eu.essi_lab.lib.mqtt.hive.MQTTPublisherHive;
 import eu.essi_lab.lib.utils.GSLoggerFactory;
 import eu.essi_lab.messages.ResultSet;
 import eu.essi_lab.messages.bond.View;
@@ -62,7 +62,17 @@ import eu.essi_lab.profiler.wis.WISUtils;
 public class CollectionCreatorTask extends AbstractEmbeddedTask {
 
     public enum CollectionCreatorTaskOptions implements OptionsKey {
-	SOURCE_ID, VIEW_ID;
+	SOURCE_ID, VIEW_ID,
+	/**
+	 * The WIS2 centre id of the generated records (metadata identifiers and metadata topic). If missing, the centre id
+	 * of the WIS2 setting is used
+	 */
+	CENTRE_ID,
+	/**
+	 * If <code>true</code>, no record is generated: all the records of the source currently published are removed and
+	 * a deletion notification is sent for each of them, on the topic where it was published
+	 */
+	DELETE;
     }
 
     @Override
@@ -77,12 +87,6 @@ public class CollectionCreatorTask extends AbstractEmbeddedTask {
 	    return;
 	}
 
-	if (client == null) {
-
-	    initializeClient();
-
-	}
-
 	String sourceId = taskOptions.get().get(CollectionCreatorTaskOptions.SOURCE_ID);
 	if (sourceId == null) {
 	    GSLoggerFactory.getLogger(getClass()).error("No source id option specified");
@@ -91,7 +95,10 @@ public class CollectionCreatorTask extends AbstractEmbeddedTask {
 
 	String viewId = taskOptions.get().get(CollectionCreatorTaskOptions.VIEW_ID);
 	if (viewId == null) {
-	    GSLoggerFactory.getLogger(getClass()).error("No view id option specified");
+	    viewId = WISUtils.getViewId().orElse(null);
+	}
+	if (viewId == null) {
+	    GSLoggerFactory.getLogger(getClass()).error("No view id option specified, neither in the task nor in the WIS2 settings");
 	    return;
 	}
 
@@ -101,7 +108,22 @@ public class CollectionCreatorTask extends AbstractEmbeddedTask {
 	    return;
 	}
 	String hostname = WISUtils.getHostname();
-	String centreId = WISUtils.getCentreId();
+
+	boolean delete = Boolean.parseBoolean(taskOptions.get().get(CollectionCreatorTaskOptions.DELETE));
+
+	// the centre id is only needed to generate the records: the deleted ones keep their own identifier and topic
+	String centreId = null;
+	if (delete) {
+	    log(status, "Delete mode: the published records of the source will be removed and deletion notifications sent");
+	} else {
+	    centreId = taskOptions.get().get(CollectionCreatorTaskOptions.CENTRE_ID);
+	    if (centreId == null || centreId.isBlank()) {
+		centreId = WISUtils.getCentreId();
+	    } else {
+		centreId = centreId.trim();
+		log(status, "Using the centre id of the task options: " + centreId);
+	    }
+	}
 	String generatedBy = WISUtils.getGeneratedBy();
 
 	String[] splits = sourceId.split(";");
@@ -120,41 +142,12 @@ public class CollectionCreatorTask extends AbstractEmbeddedTask {
 
 	    } else {
 
-		run(hostname, centreId, generatedBy, targetSource.get().getUniqueIdentifier(), view.get());
+		run(hostname, centreId, generatedBy, targetSource.get().getUniqueIdentifier(), ConfigurationWrapper.getStorageInfo(),
+			view.get(), delete);
 	    }
 	}
 
 	log(status, "Collection creator task ENDED");
-    }
-
-    private void initializeClient() throws Exception {
-
-	try {
-
-	    Optional<MQTTBrokerSetting> broker = ConfigurationWrapper.getSystemSettings().getWis2MqttBroker();
-
-	    if (broker.isEmpty()) {
-
-		GSLoggerFactory.getLogger(getClass()).error("WIS2 MQTT broker not configured");
-
-	    } else {
-
-		MQTTBrokerSetting mqtt = broker.get();
-		String endpoint = mqtt.getHost().get() + ":" + mqtt.getPort().get();
-
-		GSLoggerFactory.getLogger(getClass()).info("Connecting to WIS2 MQTT broker {} as user {}", endpoint, mqtt.getUser().get());
-
-		client = new MQTTPublisherHive(mqtt.getHost().get(), mqtt.getPort().get(), mqtt.getUser().get(), mqtt.getPassword().get());
-
-		GSLoggerFactory.getLogger(getClass()).info("Connected to WIS2 MQTT broker {}", endpoint);
-	    }
-
-	} catch (Exception e) {
-
-	    GSLoggerFactory.getLogger(getClass()).error(e);
-	    throw e;
-	}
-
     }
 
     /**
@@ -171,16 +164,31 @@ public class CollectionCreatorTask extends AbstractEmbeddedTask {
      */
     public void run(String hostname, String centreId, String generatedBy, String sourceId, StorageInfo databaseURI, View view) throws Exception {
 
+	run(hostname, centreId, generatedBy, sourceId, databaseURI, view, false);
+    }
+
+    /**
+     * @param delete if <code>true</code>, no record is generated and all the published records of the source are
+     *        removed, sending the deletion notifications
+     */
+    public void run(String hostname, String centreId, String generatedBy, String sourceId, StorageInfo databaseURI, View view,
+	    boolean delete) throws Exception {
+
 	SourceStorageProvider sourceStorage = DatabaseProviderFactory.getSourceStorage(databaseURI);
 
 	DatabaseFolder folder = sourceStorage.getDataFolder(sourceId, true).get();
 
-	List<DatasetCollection> datasets = new SourceCollectionCreator(centreId).getCollections(sourceId, view.getSourceDeployment());
+	List<DatasetCollection> datasets = new ArrayList<>();
 
-	// List<DatasetCollection> children = new ParameterCollectionCreator().getCollections(sourceId,
-	// view.getSourceDeployment());
-	//
-	// datasets.addAll(children);
+	if (!delete) {
+
+	    // one collection for the source, or one for each of its harmonized observed properties
+	    SourceCollectionCreator creator = WISUtils.getRecordGranularity() == RecordGranularity.OBSERVED_PROPERTY
+		    ? new ParameterCollectionCreator(centreId)
+		    : new SourceCollectionCreator(centreId);
+
+	    datasets = creator.getCollections(sourceId, view.getSourceDeployment());
+	}
 
 	GSLoggerFactory.getLogger(getClass()).info("Number of generated collections: {}", datasets.size());
 
@@ -234,7 +242,7 @@ public class CollectionCreatorTask extends AbstractEmbeddedTask {
 		System.out.println(topic.get());
 		System.out.println(wnm.getJSONObject().toString(3));
 		System.out.println(wcmp2);
-		publish(topic.get(), wnm);
+		WIS2Publisher.publish(topic.get(), wnm);
 
 	    } else {
 		GSLoggerFactory.getLogger(getClass()).error("Topic not present!");
@@ -265,48 +273,14 @@ public class CollectionCreatorTask extends AbstractEmbeddedTask {
 
 	    Link link = new Link("deletion", "application/geo+json", url);
 	    WISNotificationMessage wnm = new WISNotificationMessage(UUID.randomUUID().toString(), bbox, fileIdentifier, link, generatedBy);
+	    // the deleted resource is a WCMP2 record, so its metadata identifier is the record identifier
+	    wnm.setMetadataId(fileIdentifier);
 	    System.out.println(topic.get());
 	    System.out.println(wnm.getJSONObject().toString(3));
 
-	    publish(topic.get(), wnm);
+	    WIS2Publisher.publish(topic.get(), wnm);
 	}
     }
-
-    /**
-     * Publishes the given notification message to the WIS2 MQTT broker, reinitializing the client in case of error
-     * 
-     * @param topic
-     * @param wnm
-     */
-    private void publish(String topic, WISNotificationMessage wnm) {
-
-	if (client == null) {
-	    GSLoggerFactory.getLogger(getClass()).info("WIS2 MQTT broker not configured");
-	    return;
-	}
-
-	try {
-	    client.publish(topic, wnm.getJSONObject().toString(3), true);
-	} catch (Exception e) {
-	    GSLoggerFactory.getLogger(getClass()).error(e);
-	    // reinitialize the client
-	    if (client != null) {
-		try {
-		    client.disconnect();
-		} catch (Exception e2) {
-		    GSLoggerFactory.getLogger(getClass()).error(e2);
-		}
-		client = null;
-	    }
-	    try {
-		initializeClient();
-	    } catch (Exception e3) {
-		GSLoggerFactory.getLogger(getClass()).error(e3);
-	    }
-	}
-    }
-
-    private static MQTTPublisherHive client;
 
     @Override
     public String getName() {
