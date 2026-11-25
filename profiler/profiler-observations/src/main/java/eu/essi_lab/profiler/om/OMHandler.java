@@ -1067,7 +1067,8 @@ public class OMHandler extends StreamingRequestHandler {
 			coords.add(lon);
 			coords.add(lat);
 			// the altitude is optional (e.g. aggregated TRIGGER data has none): a NaN can't be written in a JSON array
-			if ((viewId == null || !(viewId.equals("i-change") || viewId.equals("trigger"))) && !Double.isNaN(alt)
+			if ((viewId == null || !(viewId.equals("i-change") || viewId.equals("trigger") || viewId.equals("test-trigger")))
+				&& !Double.isNaN(alt)
 				&& !Double.isInfinite(alt)) {
 			    coords.add(alt);
 			}

@@ -56,15 +56,21 @@ import javax.xml.datatype.XMLGregorianCalendar;
 import java.io.File;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.http.HttpResponse;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.*;
 import eu.essi_lab.accessor.trigger.AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES;
 
 public class AggregatedTRIGGERDownloader extends DataDownloader {
 
     private static final String AGGREGATED_TRIGGER_DOWNLOADER_ERROR = "AGGREGATED_TRIGGER_DOWNLOADER_ERROR";
+
+    /**
+     * 10000 is the maximum <code>limit</code> value allowed by the TRIGGER API specification; daily tables have one row
+     * per day, so it is never reached for a single user
+     */
+    private static final String LIMIT_PARAM = "limit=10000";
     private Downloader downloader;
 
     public AggregatedTRIGGERDownloader() {
@@ -217,9 +223,6 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 		endString = ISO8601DateTimeUtils.getISO8601Date(new Date());
 	    }
 
-	    List<JSONObject> ret = new ArrayList<>();
-	    ret = getData(online.getLinkage() + "&limit=100000");
-
 	    String identifier = online.getName();
 	    String[] splittedId = identifier.split(":");
 	    String varId = (splittedId.length > 2) ? splittedId[splittedId.length - 1] : splittedId[1];
@@ -256,38 +259,31 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 	    GeographicBoundingBox bbox = resource.getHarmonizedMetadata().getCoreMetadata().getBoundingBox();
 
 	    File tempFile;
-	    boolean isTemperature = false;
 	    AGGREGATED_TRIGGER_VARIABLES var = AGGREGATED_TRIGGER_VARIABLES.decode(varId);
 	    if (var == null) {
 		throw new IllegalStateException("Unknown TRIGGER aggregated variable: " + varId);
 	    }
+	    // values are kept in the native API units (e.g. °C), the same units advertised by the harvested metadata
 	    String units = var.getUnits();
-	    if (units.contains("°C")) {
-		units = units.replace("°C", "K");
-		isTemperature = true;
-	    }
 
 	    // the linkage built by AggregatedTRIGGERMapper is "<BASE_URL><table>?where=userId=<id>"
-	    String userId = online.getLinkage().split("where=userId=")[1];
-	    String gpsLinkage = AggregatedTRIGGERConnector.BASE_URL + "gps_daily?where=userId=" + userId + "&limit=100000";
+	    String[] splittedLinkage = online.getLinkage().split("where=userId=");
+	    String tableUrl = splittedLinkage[0];
+	    String userId = splittedLinkage[1];
 
-	    List<JSONObject> gpsResult = getData(gpsLinkage);
+	    // only the needed columns and days are requested: full rows also carry hourly profiles and counters
+	    String whereClause = getWhereClause(userId, optStart, optEnd);
 
-	    // aggregated tables carry one row per day (a "date" field, no hour/minute/second), so the trajectory
-	    // is correlated day-by-day rather than by exact timestamp
-	    Map<String, TRIGGERTimePosition> posMap = new HashMap<String, TRIGGERTimePosition>();
-	    for (JSONObject jO : gpsResult) {
-		String dateString = jO.optString("date", null);
-		if (dateString == null) {
-		    continue;
-		}
-		Double lon = jO.optDouble("longitude_mean");
-		Double lat = jO.optDouble("latitude_mean");
-		LocalDate date = LocalDate.parse(dateString);
-		LocalDateTime dateTime = date.atStartOfDay();
-		TRIGGERTimePosition tp = new TRIGGERTimePosition(lon, lat, dateTime);
-		posMap.put(dateString, tp);
+	    List<JSONObject> ret = getData(tableUrl + "select=date," + var.getJsonField() + "&" + whereClause + "&" + LIMIT_PARAM);
+
+	    // station model (see AggregatedTRIGGERConnector): every daily value is placed at the station location, i.e. the
+	    // latest gps_daily point stored at harvesting time. gps_daily is not queried here, since most days have a value
+	    // but no GPS fix (e.g. 94 vs 21 days for user 61) and those values would be lost
+	    if (bbox == null || bbox.getSouth() == null || bbox.getWest() == null) {
+		throw new IllegalStateException("Missing station location for TRIGGER aggregated user: " + userId);
 	    }
+	    double stationLat = bbox.getSouth();
+	    double stationLon = bbox.getWest();
 
 	    tempFile = File.createTempFile(getClass().getSimpleName(), ".nc");
 	    tempFile.deleteOnExit();
@@ -300,48 +296,36 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 
 	    List<Double> lats = new ArrayList<>();
 	    List<Double> lons = new ArrayList<>();
+	    List<Double> alts = new ArrayList<>();
 	    List<Long> times = new ArrayList<>();
-	    List<Integer> temperatures = new ArrayList<>();
+	    List<BigDecimal> values = new ArrayList<>();
 
 	    for (JSONObject obj : ret) {
 
 		String dateString = obj.optString("date", null);
-		if (dateString == null) {
+		if (dateString == null || AggregatedTRIGGERConnector.isFutureDay(dateString)) {
 		    continue;
 		}
 
 		LocalDate date = LocalDate.parse(dateString);
 		Date parsed = convertToDate(date.getYear(), date.getMonthValue(), date.getDayOfMonth(), 0, 0, 0, null);
 
-		TRIGGERTimePosition timePosition = posMap.get(dateString);
-		if (timePosition != null) {
-		    Double lat = timePosition.getLatitude();
-		    Double lon = timePosition.getLongitude();
+		BigDecimal value = obj.optBigDecimal(var.getJsonField(), null);
 
-		    BigDecimal value = obj.optBigDecimal(var.getJsonField(), null);
+		if (value != null) {
 
-		    if (value != null) {
+		    value = value.setScale(2, RoundingMode.HALF_UP);
 
-			if (isTemperature) {
-			    // from Celsius to Kelvin
-			    BigDecimal kelvin = new BigDecimal("273.15");
-			    value = value.add(kelvin);
+		    if (parsed != null && optStart.isPresent() && optEnd.isPresent()) {
+			if (!isValid(optStart.get(), optEnd.get(), parsed)) {
+			    continue;
 			}
 
-			value = value.setScale(2, BigDecimal.ROUND_FLOOR);
-			int valueInteger = value.multiply(new BigDecimal(100)).intValue();
-
-			if (parsed != null && optStart.isPresent() && optEnd.isPresent()) {
-			    if (!isValid(optStart.get(), optEnd.get(), parsed)) {
-				continue;
-			    }
-
-			    lats.add(lat.doubleValue());
-			    lons.add(lon.doubleValue());
-			    times.add(parsed.getTime());
-			    temperatures.add(valueInteger);
-
-			}
+			lats.add(stationLat);
+			lons.add(stationLon);
+			alts.add(0.0);
+			times.add(parsed.getTime());
+			values.add(value);
 		    }
 		}
 	    }
@@ -350,12 +334,16 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 		    ucar.ma2.DataType.LONG);
 	    NetCDFVariable<Double> latVariable = new NetCDFVariable<>("lat", lats, "degrees_north", ucar.ma2.DataType.DOUBLE);
 	    NetCDFVariable<Double> lonVariable = new NetCDFVariable<>("lon", lons, "degrees_east", ucar.ma2.DataType.DOUBLE);
-	    // aggregated TRIGGER data has no altitude: the writer supports a trajectory without the altitude variable
-	    NetCDFVariable<Double> altVariable = null;
-	    NetCDFVariable<Integer> temperatureVariable = new NetCDFVariable<>(var.getLabel(), temperatures, units, ucar.ma2.DataType.INT);
-	    temperatureVariable.addAttribute("long_name", var.getLabel());
-	    temperatureVariable.addAttribute("scale_factor", .01);
-	    NetCDFVariable[] variables = new NetCDFVariable[] { temperatureVariable };
+	    // aggregated TRIGGER data has no altitude, but a fixed 0 is written anyway: without a "z" variable the trajectory
+	    // validator reads NaN altitudes, builds a NaN vertical dimension and no workflow can be found (NaN != NaN).
+	    // The OM API drops the altitude for the trigger/test-trigger views
+	    NetCDFVariable<Double> altVariable = new NetCDFVariable<>("z", alts, "m", ucar.ma2.DataType.DOUBLE);
+	    // values are stored as NetCDF doubles, without the int + scale_factor packing used by TRIGGERDownloader:
+	    // NetCDF_Trajectory_Subset_Processor reads the file already scaled but copies the scale_factor attribute,
+	    // so packed values would be scaled twice (e.g. 80 mmHg returned as 0.8)
+	    NetCDFVariable<BigDecimal> valueVariable = new NetCDFVariable<>(var.getLabel(), values, units, ucar.ma2.DataType.DOUBLE);
+	    valueVariable.addAttribute("long_name", var.getLabel());
+	    NetCDFVariable[] variables = new NetCDFVariable[] { valueVariable };
 	    writer.write(trajectory, timeVariable, latVariable, lonVariable, altVariable, variables);
 
 	    FeatureDataset dataset = FeatureDatasetFactoryManager.open(FeatureType.TRAJECTORY, tempFile.getAbsolutePath(), null, null);
@@ -476,6 +464,8 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
     public Date convertToDate(int year, int month, int day, int hour, int minute, int second, Integer microseconds) {
 	Calendar calendar = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
 	calendar.set(year, month - 1, day, hour, minute, second);
+	// Calendar.getInstance() carries the current milliseconds, which set(...) does not reset
+	calendar.set(Calendar.MILLISECOND, 0);
 	if (microseconds != null) {
 	    // Convert microseconds to milliseconds (1 microsecond = 1000 milliseconds)
 	    long milliseconds = microseconds / 1000L;
@@ -483,6 +473,23 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 	    calendar.add(Calendar.MILLISECOND, (int) milliseconds);
 	}
 	return calendar.getTime();
+    }
+
+    /**
+     * Builds the <code>where</code> parameter filtering by user and, if available, by day range. The API supports the
+     * <code>&gt;=</code>/<code>&lt;=</code> operators on <code>date</code> (inclusive), comma separated conditions are
+     * in AND; the operators are URL encoded since they are not allowed in a URI.
+     */
+    static String getWhereClause(String userId, Optional<Date> start, Optional<Date> end) {
+
+	String where = "where=userId=" + userId;
+	if (start.isPresent()) {
+	    where += ",date%3E%3D" + ISO8601DateTimeUtils.getISO8601Date(start.get());
+	}
+	if (end.isPresent()) {
+	    where += ",date%3C%3D" + ISO8601DateTimeUtils.getISO8601Date(end.get());
+	}
+	return where;
     }
 
     private boolean isValid(Date startDate, Date endDate, Date date) {

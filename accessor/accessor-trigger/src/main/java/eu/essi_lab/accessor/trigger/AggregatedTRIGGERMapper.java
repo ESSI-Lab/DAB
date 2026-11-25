@@ -214,10 +214,8 @@ public class AggregatedTRIGGERMapper extends OriginalIdentifierMapper {
 		AGGREGATED_TRIGGER_VARIABLES var = AGGREGATED_TRIGGER_VARIABLES.decode(variable);
 		if (var != null && object.has(var.getJsonField()) && !object.isNull(var.getJsonField())) {
 
+		    // native API units: AggregatedTRIGGERDownloader returns the values without conversion
 		    units = var.getUnits();
-		    if (units.contains("°C")) {
-			units = units.replace("°C", "K");
-		    }
 
 		    Double minLon = null;
 		    Double minLat = null;

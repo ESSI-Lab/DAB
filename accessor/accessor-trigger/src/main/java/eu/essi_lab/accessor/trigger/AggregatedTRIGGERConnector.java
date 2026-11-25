@@ -42,7 +42,9 @@ import org.json.JSONObject;
 
 import java.io.InputStream;
 import java.net.http.HttpResponse;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.*;
 
 /**
@@ -51,7 +53,7 @@ import java.util.*;
  * <ul>
  * <li>one dataset per user × mean variable (min/max skipped)</li>
  * <li>map geometry = latest <code>gps_daily</code> point for that user</li>
- * <li>temporal extent = first..last observation date for that user in the table</li>
+ * <li>temporal extent = first..last date with a non-null value of that variable for that user</li>
  * </ul>
  *
  * @author Roberto
@@ -77,10 +79,11 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
     private static final String SMARTWATCHLOW_URL = "smartwatchlow_daily?";
 
     /**
-     * The daily aggregated tables have, per user, one row per day. 10000 is the maximum <code>limit</code>
-     * value allowed by the TRIGGER API specification.
+     * 10000 is the maximum <code>limit</code> value allowed by the TRIGGER API specification. The daily tables hold all
+     * the users together and are larger than that (e.g. ~21000 rows in smartwatchlow_daily, sorted by date), so they are
+     * read in pages with <code>offset</code>: a single page would silently drop the most recent days and users.
      */
-    private static final String LARGE_LIMIT_PARAM = "limit=10000";
+    private static final int PAGE_LIMIT = 10000;
 
     /**
      * How many users to emit as OriginalMetadata per listRecords page.
@@ -270,8 +273,7 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
 
 	if (userGpsMap.isEmpty()) {
 
-	    String resp = getResponse(BASE_URL + GPS_URL + LARGE_LIMIT_PARAM);
-	    getGPSValues(resp);
+	    getGPSValues(getAllPages(GPS_URL + "select=date,userId,latitude_mean,longitude_mean"));
 	}
 
 	String token = request.getResumptionToken();
@@ -322,7 +324,8 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
 		    slim.put(USER_ID, series.userId);
 		    slim.put(var.getJsonField(), series.sampleValues.get(var));
 
-		    response.addRecord(AggregatedTRIGGERMapper.create(slim, var.name(), queryPath, position, series.begin, series.end));
+		    response.addRecord(AggregatedTRIGGERMapper.create(slim, var.name(), queryPath, position, series.begin.get(var),
+			series.end.get(var)));
 		    partialNumbers++;
 		    recordsCount++;
 		}
@@ -384,18 +387,80 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
 	}
 
 	currentQueryPath = SEARCH_TERMS[searchIndex];
-	String url = BASE_URL + currentQueryPath + LARGE_LIMIT_PARAM;
-	GSLoggerFactory.getLogger(getClass()).info("Getting " + url);
-	String queryRes = getResponse(url);
-	JSONArray dataArray = queryRes != null ? new JSONArray(queryRes) : new JSONArray();
+	JSONArray dataArray = getAllPages(currentQueryPath + getSelectParam(currentQueryPath));
 	currentUserSeries = aggregateByUser(dataArray, currentQueryPath);
 	rowOffset = Math.min(rowOffset, currentUserSeries.size());
     }
 
     /**
+     * @param queryPath e.g. <code>smartwatchlow_daily?</code>
+     * @return the <code>select</code> parameter with only the columns used by the harvest (full rows also carry hourly
+     *         profiles and counters)
+     */
+    static String getSelectParam(String queryPath) {
+
+	StringBuilder select = new StringBuilder("select=date," + USER_ID);
+	for (AGGREGATED_TRIGGER_VARIABLES var : AGGREGATED_TRIGGER_VARIABLES.values()) {
+	    if (var.isMean() && queryPath.equals(var.getTable() + "_daily?")) {
+		select.append(",").append(var.getJsonField());
+	    }
+	}
+	return select.toString();
+    }
+
+    /**
+     * Reads all the rows of a daily table, one {@link #PAGE_LIMIT} page at a time.
+     *
+     * @param pathAndQuery the table path with its query parameters, e.g. <code>gps_daily?select=date,userId</code>
+     */
+    private JSONArray getAllPages(String pathAndQuery) {
+
+	JSONArray out = new JSONArray();
+	int offset = 0;
+
+	while (true) {
+
+	    String url = BASE_URL + pathAndQuery + "&limit=" + PAGE_LIMIT + "&offset=" + offset;
+	    GSLoggerFactory.getLogger(getClass()).info("Getting {}", url);
+
+	    String response = getResponse(url);
+	    if (response == null) {
+		GSLoggerFactory.getLogger(getClass()).error("Unable to read page at offset {} of {}: harvesting {} rows only", offset,
+			pathAndQuery, out.length());
+		break;
+	    }
+
+	    JSONArray page = new JSONArray(response);
+	    for (int i = 0; i < page.length(); i++) {
+		out.put(page.get(i));
+	    }
+
+	    if (page.length() < PAGE_LIMIT) {
+		break;
+	    }
+	    offset += PAGE_LIMIT;
+	}
+
+	GSLoggerFactory.getLogger(getClass()).info("Read {} rows from {}", out.length(), pathAndQuery);
+	return out;
+    }
+
+    /**
+     * Some devices report days in the future (e.g. 2026-12-31 rows found on 2026-11-24, likely a wrong device clock):
+     * they are discarded, otherwise they would stretch the temporal extent and move the station location.
+     *
+     * @param date a <code>yyyy-MM-dd</code> day, as in the daily tables
+     * @return <code>true</code> if the day is after today (UTC)
+     */
+    static boolean isFutureDay(String date) {
+
+	return LocalDate.parse(date).isAfter(LocalDate.now(ZoneOffset.UTC));
+    }
+
+    /**
      * Collapses daily API rows into one {@link UserSeries} per user (mean variables only).
      */
-    private List<UserSeries> aggregateByUser(JSONArray dataArray, String queryPath) {
+    List<UserSeries> aggregateByUser(JSONArray dataArray, String queryPath) {
 
 	Map<String, UserSeries> byUser = new LinkedHashMap<>();
 
@@ -411,15 +476,14 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
 		continue;
 	    }
 
-	    LocalDateTime day = LocalDateTime.parse(date + "T00:00:00");
-	    UserSeries series = byUser.computeIfAbsent(userId, UserSeries::new);
-	    if (series.begin == null || day.isBefore(series.begin)) {
-		series.begin = day;
-	    }
-	    if (series.end == null || day.isAfter(series.end)) {
-		series.end = day;
+	    if (isFutureDay(date)) {
+		continue;
 	    }
 
+	    LocalDateTime day = LocalDateTime.parse(date + "T00:00:00");
+	    UserSeries series = byUser.computeIfAbsent(userId, UserSeries::new);
+
+	    // the temporal extent is tracked per variable, counting only the days where that variable has a value
 	    for (AGGREGATED_TRIGGER_VARIABLES var : AGGREGATED_TRIGGER_VARIABLES.values()) {
 		if (!var.isMean() || !queryPath.equals(var.getTable() + "_daily?")) {
 		    continue;
@@ -430,12 +494,14 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
 		}
 		series.variables.add(var);
 		series.sampleValues.put(var, obj.get(field));
+		series.begin.merge(var, day, (a, b) -> a.isBefore(b) ? a : b);
+		series.end.merge(var, day, (a, b) -> a.isAfter(b) ? a : b);
 	    }
 	}
 
 	List<UserSeries> list = new ArrayList<>();
 	for (UserSeries series : byUser.values()) {
-	    if (!series.variables.isEmpty() && series.begin != null && series.end != null) {
+	    if (!series.variables.isEmpty()) {
 		list.add(series);
 	    }
 	}
@@ -467,20 +533,18 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
 	rowOffset = 0;
     }
 
-    private void getGPSValues(String response) {
+    private void getGPSValues(JSONArray dataArray) {
 
 	try {
 
-	    if (response != null) {
-
-		JSONArray dataArray = new JSONArray(response);
+	    if (dataArray != null) {
 
 		for (int i = 0; i < dataArray.length(); i++) {
 		    JSONObject obj = dataArray.getJSONObject(i);
 
 		    String userId = obj.optString(USER_ID, null);
 		    String date = obj.optString("date", null);
-		    if (userId == null || date == null || date.isEmpty()) {
+		    if (userId == null || date == null || date.isEmpty() || isFutureDay(date)) {
 			continue;
 		    }
 
@@ -511,12 +575,13 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
     /**
      * Per-user summary built from daily rows of one sensor table.
      */
-    private static class UserSeries {
+    static class UserSeries {
 
-	private final String userId;
-	private LocalDateTime begin;
-	private LocalDateTime end;
-	private final Set<AGGREGATED_TRIGGER_VARIABLES> variables = EnumSet.noneOf(AGGREGATED_TRIGGER_VARIABLES.class);
+	final String userId;
+	/** first/last day with a non-null value, per variable */
+	final Map<AGGREGATED_TRIGGER_VARIABLES, LocalDateTime> begin = new EnumMap<>(AGGREGATED_TRIGGER_VARIABLES.class);
+	final Map<AGGREGATED_TRIGGER_VARIABLES, LocalDateTime> end = new EnumMap<>(AGGREGATED_TRIGGER_VARIABLES.class);
+	final Set<AGGREGATED_TRIGGER_VARIABLES> variables = EnumSet.noneOf(AGGREGATED_TRIGGER_VARIABLES.class);
 	private final Map<AGGREGATED_TRIGGER_VARIABLES, Object> sampleValues = new HashMap<>();
 
 	private UserSeries(String userId) {
