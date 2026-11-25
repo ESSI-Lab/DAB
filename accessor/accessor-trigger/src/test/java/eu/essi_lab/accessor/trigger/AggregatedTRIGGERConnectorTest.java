@@ -153,6 +153,25 @@ public class AggregatedTRIGGERConnectorTest {
     }
 
     @Test
+    public void testCellSizeAfterReload() {
+
+	AggregatedTRIGGERConnectorSetting setting = new AggregatedTRIGGERConnectorSetting();
+	setting.setStationCellSize(0.05);
+
+	// a stored setting is reloaded from its JSON, where the value is parsed as a BigDecimal (it was a
+	// ClassCastException during the harvesting)
+	AggregatedTRIGGERConnectorSetting reloaded = new AggregatedTRIGGERConnectorSetting(new JSONObject(setting.getObject().toString()));
+
+	List<?> raw = reloaded.getOption(AggregatedTRIGGERConnectorSetting.STATION_CELL_SIZE, Double.class).get().getValues();
+	TestCase.assertTrue(raw.getFirst() instanceof BigDecimal);
+
+	TestCase.assertEquals(0, new BigDecimal("0.05").compareTo(reloaded.getStationCellSize()));
+	TestCase.assertEquals(0, new BigDecimal("0.01").compareTo(
+		new AggregatedTRIGGERConnectorSetting(new JSONObject(new AggregatedTRIGGERConnectorSetting().getObject().toString()))
+			.getStationCellSize()));
+    }
+
+    @Test
     public void testFutureDay() {
 
 	LocalDate today = LocalDate.now(ZoneOffset.UTC);

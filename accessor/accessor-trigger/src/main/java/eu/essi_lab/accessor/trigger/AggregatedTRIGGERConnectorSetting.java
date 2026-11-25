@@ -22,6 +22,7 @@ package eu.essi_lab.accessor.trigger;
  */
 
 import java.math.BigDecimal;
+import java.util.List;
 
 import eu.essi_lab.cfga.gs.setting.connector.HarvestedConnectorSetting;
 import eu.essi_lab.cfga.option.DoubleOptionBuilder;
@@ -65,11 +66,18 @@ public class AggregatedTRIGGERConnectorSetting extends HarvestedConnectorSetting
      */
     public BigDecimal getStationCellSize() {
 
-	Double value = getOption(STATION_CELL_SIZE, Double.class).//
-		map(Option::getValue).//
-		orElse(DEFAULT_STATION_CELL_SIZE);
+	// once the setting is stored and reloaded the value is the number parsed from the JSON (a BigDecimal, not a Double),
+	// so it is read as a generic Number to avoid a ClassCastException
+	List<?> values = getOption(STATION_CELL_SIZE, Double.class).//
+		map(Option::getValues).//
+		orElse(List.of());
 
-	return BigDecimal.valueOf(value);
+	Object value = values.isEmpty() ? null : values.getFirst();
+	if (value instanceof Number number) {
+	    return new BigDecimal(number.toString());
+	}
+
+	return BigDecimal.valueOf(DEFAULT_STATION_CELL_SIZE);
     }
 
     /**
