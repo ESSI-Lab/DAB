@@ -214,7 +214,7 @@ public class WMSGetFeatureInfoHandler extends StreamingRequestHandler {
 
 			Layer cachedLayer = null;
 			if ((layers.equals("i-change-monitoring-points") || layers.equals("trigger-monitoring-points")
-				|| layers.equals("test-trigger-monitoring-points"))
+				|| layers.equals("aggregated-trigger-monitoring-points"))
 				&& (cachedLayer = WMSGetMapHandler.getCachedLayer(layers, webRequest.extractViewId())) != null) {
 			    stations = cachedLayer.getStations(bbox, beginDate, endDate);
 			} else {

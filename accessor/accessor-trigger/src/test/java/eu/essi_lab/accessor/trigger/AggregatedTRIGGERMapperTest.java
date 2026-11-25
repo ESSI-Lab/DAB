@@ -34,6 +34,7 @@ import eu.essi_lab.lib.utils.IOStreamUtils;
 import eu.essi_lab.model.GSSource;
 import eu.essi_lab.model.resource.CoreMetadata;
 import eu.essi_lab.model.resource.Dataset;
+import eu.essi_lab.model.resource.InterpolationType;
 import eu.essi_lab.model.resource.OriginalMetadata;
 import junit.framework.TestCase;
 
@@ -88,6 +89,12 @@ public class AggregatedTRIGGERMapperTest {
 	TestCase.assertNotNull(bbox);
 	TestCase.assertEquals(44.49, bbox.getNorth());
 	TestCase.assertEquals(44.49, bbox.getSouth());
+	TestCase.assertEquals(11.35, bbox.getWest());
+	TestCase.assertEquals(11.35, bbox.getEast());
+
+	// station model: a time series at a fixed point, no trajectory (no bounding polygon)
+	TestCase.assertFalse(core.getMIMetadata().getDataIdentification().getBoundingPolygons().hasNext());
+	TestCase.assertEquals(InterpolationType.AVERAGE, dataset.getExtensionHandler().getTimeInterpolation().get());
 
 	TemporalExtent extent = core.getMIMetadata().getDataIdentification().getTemporalExtent();
 	TestCase.assertNotNull(extent);

@@ -38,9 +38,7 @@ import org.json.JSONObject;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.Date;
-import java.util.List;
 import eu.essi_lab.accessor.trigger.AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES;
 
 /**
@@ -57,7 +55,7 @@ public class AggregatedTRIGGERMapper extends OriginalIdentifierMapper {
      * @param datasetInfo
      *            slim object with at least {@code userId} and the variable JSON field
      * @param position
-     *            representative station location (latest GPS), not a multi-day track
+     *            representative station location (center of the most visited grid cell), not a multi-day track
      * @param begin
      *            first observation day for this user/variable timeseries
      * @param end
@@ -217,61 +215,15 @@ public class AggregatedTRIGGERMapper extends OriginalIdentifierMapper {
 		    // native API units: AggregatedTRIGGERDownloader returns the values without conversion
 		    units = var.getUnits();
 
-		    Double minLon = null;
-		    Double minLat = null;
-		    Double maxLon = null;
-		    Double maxLat = null;
-		    Double minAlt = null;
-		    Double maxAlt = null;
-		    List<List<Double>> multiPoints = new ArrayList<List<Double>>();
-		    if (timeSeries != null) {
-
-			dataset.getPropertyHandler().setIsTrajectory(true);
-			
-
-			for (int j=0; j <  timeSeries.length() ; j++) {
-			    JSONObject tsObj = timeSeries.getJSONObject(j);
-			    JSONObject locObj = tsObj.optJSONObject("location");
-			    
-			    
-			    Double lonDouble = locObj.optDouble("longitude");
-			    Double latDouble = locObj.optDouble("latitude");
-			    // Double latDouble = Double.valueOf(lat);
-			    // Double lonDouble = Double.valueOf(lon);
-			    Double altDouble = null;
-
-			    List<Double> lat_lon_alt = new ArrayList<>();
-			    lat_lon_alt.add(latDouble);
-			    lat_lon_alt.add(lonDouble);
-			    lat_lon_alt.add(altDouble);
-			    multiPoints.add(lat_lon_alt);
-
-			    if (minLat == null)
-				minLat = latDouble;
-			    if (minLon == null)
-				minLon = lonDouble;
-			    if (maxLat == null)
-				maxLat = latDouble;
-			    if (maxLon == null)
-				maxLon = lonDouble;
-			    if (minAlt == null)
-				minAlt = altDouble;
-			    if (maxAlt == null)
-				maxAlt = altDouble;
-
-			    if (minLat != null && minLat > latDouble) {
-				minLat = latDouble;
-			    }
-			    if (minLon != null && minLon > lonDouble) {
-				minLon = lonDouble;
-			    }
-			    if (maxLat != null && maxLat < latDouble) {
-				maxLat = latDouble;
-			    }
-			    if (maxLon != null && maxLon < lonDouble) {
-				maxLon = lonDouble;
-			    }
-
+		    // station model: a fixed point (the station location computed by the connector), published as a time series;
+		    // no bounding polygon is set, otherwise the dataset would be handled as a trajectory
+		    Double lat = null;
+		    Double lon = null;
+		    if (timeSeries != null && !timeSeries.isEmpty()) {
+			JSONObject locObj = timeSeries.getJSONObject(0).optJSONObject("location");
+			if (locObj != null) {
+			    lat = locObj.optDouble("latitude");
+			    lon = locObj.optDouble("longitude");
 			}
 		    }
 
@@ -308,31 +260,17 @@ public class AggregatedTRIGGERMapper extends OriginalIdentifierMapper {
 
 		    ExtensionHandler handler = dataset.getExtensionHandler();
 		    handler.setTimeResolutionDuration8601("P1D");
+		    handler.setTimeAggregationDuration8601("P1D");
+		    // daily means
+		    handler.setTimeInterpolation(InterpolationType.AVERAGE);
 		    handler.setAttributeMissingValue("-9999");
 		    handler.setAttributeUnitsAbbreviation(var.getUnits());
 
 		    coreMetadata.getMIMetadata().addHierarchyLevelScopeCodeListValue("dataset");
 
-		    if (multiPoints != null && multiPoints.size() > 0) {
-			BoundingPolygon myPolygon = new BoundingPolygon();
+		    if (lat != null && lon != null && !lat.isNaN() && !lon.isNaN()) {
 
-			myPolygon.setMultiPoints(multiPoints);
-
-			coreMetadata.getMIMetadata().getDataIdentification().addBoundingPolygon(myPolygon);
-
-		    }
-
-		    if (minLon != null && minLat != null && maxLon != null && maxLat != null) {
-
-			coreMetadata.addBoundingBox(maxLat, minLon, minLat, maxLon);
-
-		    }
-
-		    if (minAlt != null && maxAlt != null) {
-			VerticalExtent verticalExtent = new VerticalExtent();
-			verticalExtent.setMinimumValue(minAlt);
-			verticalExtent.setMaximumValue(maxAlt);
-			coreMetadata.getMIMetadata().getDataIdentification().addVerticalExtent(verticalExtent);
+			coreMetadata.addBoundingBox(lat, lon, lat, lon);
 		    }
 
 		    ResponsibleParty creatorContact = new ResponsibleParty();

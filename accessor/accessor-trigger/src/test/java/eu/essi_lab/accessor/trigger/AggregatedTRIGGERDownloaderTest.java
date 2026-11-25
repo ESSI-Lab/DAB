@@ -21,12 +21,20 @@ package eu.essi_lab.accessor.trigger;
  * #L%
  */
 
+import java.math.BigDecimal;
 import java.net.URI;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Optional;
+import java.util.TreeMap;
 
+import org.json.JSONObject;
 import org.junit.Test;
 
+import eu.essi_lab.accessor.trigger.AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES;
 import eu.essi_lab.lib.utils.ISO8601DateTimeUtils;
 import junit.framework.TestCase;
 
@@ -58,6 +66,40 @@ public class AggregatedTRIGGERDownloaderTest {
 	String where = AggregatedTRIGGERDownloader.getWhereClause("61", start, Optional.empty());
 
 	TestCase.assertEquals("where=userId=61,date%3E%3D2025-06-10", where);
+    }
+
+    @Test
+    public void testValues() {
+
+	Optional<Date> start = ISO8601DateTimeUtils.parseISO8601ToDate("2025-06-10T00:00:00Z");
+	Optional<Date> end = ISO8601DateTimeUtils.parseISO8601ToDate("2026-03-18T00:00:00Z");
+
+	List<JSONObject> rows = Arrays.asList(//
+		new JSONObject("{'date':'2025-06-11','bplow_mean':80.4}"), //
+		new JSONObject("{'date':'2025-06-10','bplow_mean':79.43}"), //
+		new JSONObject("{'date':'2025-06-12','bplow_mean':null}"), // null: skipped
+		new JSONObject("{'date':'2025-06-09','bplow_mean':81}"), // before the period: skipped
+		new JSONObject("{'date':'2026-03-18','bplow_mean':80.666}"), //
+		new JSONObject("{'date':'" + LocalDate.now(ZoneOffset.UTC).plusDays(3) + "','bplow_mean':70}")); // future: skipped
+
+	TreeMap<Date, BigDecimal> values = AggregatedTRIGGERDownloader.getValues(rows, AGGREGATED_TRIGGER_VARIABLES.BPLOWMEAN, start,
+		Optional.empty());
+
+	TestCase.assertEquals(3, values.size());
+	// sorted by day, at 00:00 UTC, native units (no scaling), 2 decimals
+	TestCase.assertEquals(start.get(), values.firstKey());
+	TestCase.assertEquals(new BigDecimal("79.43"), values.firstEntry().getValue());
+	TestCase.assertEquals(new BigDecimal("80.67"), values.get(end.get()));
+
+	// the end of the period is inclusive
+	values = AggregatedTRIGGERDownloader.getValues(rows, AGGREGATED_TRIGGER_VARIABLES.BPLOWMEAN, start, end);
+	TestCase.assertEquals(3, values.size());
+	TestCase.assertEquals(end.get(), values.lastKey());
+
+	// an earlier end drops the last day
+	Optional<Date> earlierEnd = ISO8601DateTimeUtils.parseISO8601ToDate("2026-03-17T00:00:00Z");
+	values = AggregatedTRIGGERDownloader.getValues(rows, AGGREGATED_TRIGGER_VARIABLES.BPLOWMEAN, start, earlierEnd);
+	TestCase.assertEquals(2, values.size());
     }
 
     @Test

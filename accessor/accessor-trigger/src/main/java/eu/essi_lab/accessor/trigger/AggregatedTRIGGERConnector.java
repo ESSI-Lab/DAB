@@ -41,6 +41,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.InputStream;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.http.HttpResponse;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -52,7 +54,7 @@ import java.util.*;
  * <code>smartwatchlow_daily</code>) using a simple station model:
  * <ul>
  * <li>one dataset per user × mean variable (min/max skipped)</li>
- * <li>map geometry = latest <code>gps_daily</code> point for that user</li>
+ * <li>map geometry = center of the grid cell where the user was found on most <code>gps_daily</code> days</li>
  * <li>temporal extent = first..last date with a non-null value of that variable for that user</li>
  * </ul>
  *
@@ -93,7 +95,7 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
     private static final String USER_ID = "userId";
 
     /**
-     * userId -> latest GPS point (for WMS station location)
+     * userId -> station location (for WMS station location), see {@link #getStationPositions(JSONArray, BigDecimal)}
      */
     Map<String, TRIGGERTimePosition> userGpsMap = new HashMap<>();
 
@@ -533,43 +535,98 @@ public class AggregatedTRIGGERConnector extends HarvestedQueryConnector<Aggregat
 	rowOffset = 0;
     }
 
+    /**
+     * Sets the station location of each user, see {@link #getStationPositions(JSONArray, BigDecimal)}
+     */
     private void getGPSValues(JSONArray dataArray) {
 
 	try {
 
-	    if (dataArray != null) {
-
-		for (int i = 0; i < dataArray.length(); i++) {
-		    JSONObject obj = dataArray.getJSONObject(i);
-
-		    String userId = obj.optString(USER_ID, null);
-		    String date = obj.optString("date", null);
-		    if (userId == null || date == null || date.isEmpty() || isFutureDay(date)) {
-			continue;
-		    }
-
-		    LocalDateTime dateTime = LocalDateTime.parse(date + "T00:00:00");
-
-		    double lat = obj.optDouble("latitude_mean", Double.NaN);
-		    double lon = obj.optDouble("longitude_mean", Double.NaN);
-
-		    if (Double.isNaN(lat) || Double.isNaN(lon)) {
-			continue;
-		    }
-
-		    TRIGGERTimePosition position = new TRIGGERTimePosition(lon, lat, dateTime);
-		    TRIGGERTimePosition existing = userGpsMap.get(userId);
-		    // keep the most recent daily GPS point as the station location on the map
-		    if (existing == null || dateTime.isAfter(existing.getDateTime())) {
-			userGpsMap.put(userId, position);
-		    }
-		}
-	    }
+	    userGpsMap = getStationPositions(dataArray, getSetting().getStationCellSize());
 
 	} catch (Exception e) {
-	    e.printStackTrace();
+	    GSLoggerFactory.getLogger(getClass()).error("Unable to compute the station locations", e);
+	}
+    }
+
+    /**
+     * Computes the station location of each user from the <code>gps_daily</code> rows. The days are binned in a regular
+     * grid of <code>cellSize</code> degrees and the station is placed at the center of the cell with most days (ties:
+     * the cell visited most recently). Compared to the last GPS fix, this location is stable across harvests and not moved
+     * by trips; moreover the actual coordinates of the participant (likely the home) are never published, only the cell
+     * center.
+     *
+     * @param dataArray the <code>gps_daily</code> rows (<code>date</code>, <code>userId</code>, <code>latitude_mean</code>,
+     *            <code>longitude_mean</code>)
+     * @param cellSize the grid cell size, in degrees
+     * @return userId -> station location; the date is the last day spent in the chosen cell
+     */
+    static Map<String, TRIGGERTimePosition> getStationPositions(JSONArray dataArray, BigDecimal cellSize) {
+
+	// userId -> cell key -> cell
+	Map<String, Map<String, GridCell>> cellsByUser = new HashMap<>();
+
+	for (int i = 0; i < dataArray.length(); i++) {
+	    JSONObject obj = dataArray.getJSONObject(i);
+
+	    String userId = obj.optString(USER_ID, null);
+	    String date = obj.optString("date", null);
+	    if (userId == null || date == null || date.isEmpty() || isFutureDay(date)) {
+		continue;
+	    }
+
+	    BigDecimal lat = obj.optBigDecimal("latitude_mean", null);
+	    BigDecimal lon = obj.optBigDecimal("longitude_mean", null);
+	    if (lat == null || lon == null) {
+		continue;
+	    }
+
+	    BigDecimal latIndex = lat.divide(cellSize, 0, RoundingMode.FLOOR);
+	    BigDecimal lonIndex = lon.divide(cellSize, 0, RoundingMode.FLOOR);
+
+	    GridCell cell = cellsByUser.computeIfAbsent(userId, k -> new HashMap<>())//
+		    .computeIfAbsent(latIndex + "_" + lonIndex, k -> new GridCell(latIndex, lonIndex));
+
+	    cell.days++;
+	    LocalDateTime day = LocalDateTime.parse(date + "T00:00:00");
+	    if (cell.lastDay == null || day.isAfter(cell.lastDay)) {
+		cell.lastDay = day;
+	    }
 	}
 
+	// the centers get one more decimal than the cell size (e.g. 0.01 -> 44.505)
+	BigDecimal half = cellSize.divide(BigDecimal.valueOf(2));
+
+	Map<String, TRIGGERTimePosition> out = new HashMap<>();
+	for (Map.Entry<String, Map<String, GridCell>> entry : cellsByUser.entrySet()) {
+
+	    GridCell best = entry.getValue().values().stream().//
+		    max(Comparator.comparingInt((GridCell c) -> c.days).thenComparing(c -> c.lastDay)).//
+		    get();
+
+	    BigDecimal centerLat = best.latIndex.multiply(cellSize).add(half);
+	    BigDecimal centerLon = best.lonIndex.multiply(cellSize).add(half);
+
+	    out.put(entry.getKey(), new TRIGGERTimePosition(centerLon.doubleValue(), centerLat.doubleValue(), best.lastDay));
+	}
+
+	return out;
+    }
+
+    /**
+     * A cell of the station location grid, with the number of days a user spent in it
+     */
+    private static class GridCell {
+
+	private final BigDecimal latIndex;
+	private final BigDecimal lonIndex;
+	private int days;
+	private LocalDateTime lastDay;
+
+	private GridCell(BigDecimal latIndex, BigDecimal lonIndex) {
+	    this.latIndex = latIndex;
+	    this.lonIndex = lonIndex;
+	}
     }
 
     /**

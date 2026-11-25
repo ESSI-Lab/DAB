@@ -41,7 +41,7 @@ public class JSONFeatureResultWriter extends JSONObservationResultWriter {
 	}
 
 	public String getGeometryName() {
-		if (viewId == null || !(viewId.equals("i-change") || viewId.equals("trigger"))) {
+		if (viewId == null || !(viewId.equals("i-change") || viewId.equals("trigger") || viewId.equals("aggregated-trigger"))) {
 			return "shape";
 		} else {
 			return "geometry";

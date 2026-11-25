@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>TRIGGER aggregated (test-trigger) monitoring points</title>
+<title>TRIGGER aggregated (aggregated-trigger) monitoring points</title>
 <link rel="stylesheet"
 	href="wms-extent?service=WMS&request=Demo&FILE=lib/leaflet.css">
 <link rel="stylesheet"
@@ -19,7 +19,7 @@
 <body>
 
 	<div id="overlay">
-		<h1>TRIGGER aggregated features (test-trigger)</h1>
+		<h1>TRIGGER aggregated features (aggregated-trigger)</h1>
 		<div id="legend"></div>
 	</div>
 	<div id="map"></div>
@@ -60,7 +60,7 @@
 		map.removeLayer(wms);
         var url = "/gs-service/services/essi/token/"+token+"/view/"+view+"/wms-extent?TIME="+begin+"/"+end+"&";
         wms = L.tileLayer.wms(url, {
-            layers: 'test-trigger-monitoring-points',
+            layers: 'aggregated-trigger-monitoring-points',
             format: 'image/png',
             crs: L.CRS.CRS84,
             transparent: true
@@ -104,7 +104,7 @@
             token = getParameterByName('token');
 
             wms = L.tileLayer.wms("/gs-service/services/essi/token/"+token+"/view/"+view+"/wms-extent?", {
-                layers: 'test-trigger-monitoring-points',
+                layers: 'aggregated-trigger-monitoring-points',
                 format: 'image/png',
                 crs: L.CRS.CRS84,
                 transparent: true
@@ -144,7 +144,7 @@
                     +"&INFO_FORMAT="+encodeURIComponent("application/geo+json")
                     +"&TIME="+begin+"/"+end
                     +"&BBOX="+(lon-0.1/zoom)+","+(lat-0.1/zoom)+","+(lon+0.1/zoom)+","+(lat+0.1/zoom)
-                    +"&CRS=CRS:84&WIDTH=3&HEIGHT=3&STYLES=&LAYERS=test-trigger-monitoring-points&I=2&J=2&FEATURE_COUNT=100";
+                    +"&CRS=CRS:84&WIDTH=3&HEIGHT=3&STYLES=&LAYERS=aggregated-trigger-monitoring-points&I=2&J=2&FEATURE_COUNT=100";
 
                 fetchJson(url).then(function(geo){
                     onStationsClicked(geo, latlng);
@@ -161,7 +161,7 @@
 
             let legendHtml = '';
 
-            legendHtml += "<img src='token/"+token+"/view/"+view+"/wms-extent?&service=WMS&request=GetLegendGraphic&layers=test-trigger-monitoring-points' alt='test-trigger-monitoring-points'/><br/>";
+            legendHtml += "<img src='token/"+token+"/view/"+view+"/wms-extent?&service=WMS&request=GetLegendGraphic&layers=aggregated-trigger-monitoring-points' alt='aggregated-trigger-monitoring-points'/><br/>";
 
             document.getElementById('legend').innerHTML = legendHtml;
         
@@ -442,7 +442,7 @@
                     var v = (p.value === null || p.value === undefined) ? NaN : Number(p.value);
                     if (isNaN(ms) || isNaN(v) || v === -9999) continue;   // -9999 is the missing value
                     var row = {t: ms, v: v, iso: t};
-                    var shape = p.shape || p.location;
+                    var shape = p.shape || p.geometry || p.location;
                     if (shape && shape.coordinates && shape.coordinates.length >= 2) {
                         row.lon = shape.coordinates[0];
                         row.lat = shape.coordinates[1];

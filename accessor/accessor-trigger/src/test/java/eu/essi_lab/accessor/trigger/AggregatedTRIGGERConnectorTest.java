@@ -21,10 +21,12 @@ package eu.essi_lab.accessor.trigger;
  * #L%
  */
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -86,6 +88,68 @@ public class AggregatedTRIGGERConnectorTest {
 
 	// oxygens never has a value: no dataset
 	TestCase.assertFalse(user.variables.contains(AGGREGATED_TRIGGER_VARIABLES.OXYGENSMEAN));
+    }
+
+    private static JSONObject gps(String user, String date, double lat, double lon) {
+
+	return new JSONObject().put("userId", user).put("date", date).put("latitude_mean", lat).put("longitude_mean", lon);
+    }
+
+    @Test
+    public void testStationPositionMostVisitedCell() {
+
+	JSONArray rows = new JSONArray()//
+		// 3 days in the Bologna cell [44.50, 44.51) x [11.34, 11.35)
+		.put(gps("61", "2025-06-10", 44.501454, 11.341509))//
+		.put(gps("61", "2025-06-11", 44.507181, 11.347332))//
+		.put(gps("61", "2026-03-17", 44.508015, 11.347445))//
+		// 2 more recent days elsewhere (a trip): must not move the station
+		.put(gps("61", "2026-03-18", 45.225436, 10.752451))//
+		.put(gps("61", "2026-03-19", 45.225440, 10.752460))//
+		// a day in the future: ignored
+		.put(gps("61", LocalDate.now(ZoneOffset.UTC).plusDays(5).toString(), 45.225440, 10.752460))//
+		.put(gps("61", LocalDate.now(ZoneOffset.UTC).plusDays(6).toString(), 45.225440, 10.752460));
+
+	Map<String, TRIGGERTimePosition> positions = AggregatedTRIGGERConnector.getStationPositions(rows, new BigDecimal("0.01"));
+
+	TRIGGERTimePosition position = positions.get("61");
+	TestCase.assertEquals(44.505, position.getLatitude(), 1e-9);
+	TestCase.assertEquals(11.345, position.getLongitude(), 1e-9);
+	// last day spent in the chosen cell
+	TestCase.assertEquals(LocalDateTime.parse("2026-03-17T00:00:00"), position.getDateTime());
+    }
+
+    @Test
+    public void testStationPositionTieAndNegativeCoordinates() {
+
+	JSONArray rows = new JSONArray()//
+		// one day in each cell: the most recent one wins
+		.put(gps("187", "2025-06-10", 44.501, 11.341))//
+		.put(gps("187", "2025-07-01", 40.812729, -73.927956));
+
+	Map<String, TRIGGERTimePosition> positions = AggregatedTRIGGERConnector.getStationPositions(rows, new BigDecimal("0.01"));
+
+	// negative values are floored too: -73.927956 is in [-73.93, -73.92)
+	TestCase.assertEquals(40.815, positions.get("187").getLatitude(), 1e-9);
+	TestCase.assertEquals(-73.925, positions.get("187").getLongitude(), 1e-9);
+    }
+
+    @Test
+    public void testStationPositionCellSize() {
+
+	JSONArray rows = new JSONArray().put(gps("61", "2025-06-10", 44.501454, 11.341509));
+
+	Map<String, TRIGGERTimePosition> positions = AggregatedTRIGGERConnector.getStationPositions(rows, new BigDecimal("0.05"));
+
+	// [44.50, 44.55) x [11.30, 11.35)
+	TestCase.assertEquals(44.525, positions.get("61").getLatitude(), 1e-9);
+	TestCase.assertEquals(11.325, positions.get("61").getLongitude(), 1e-9);
+    }
+
+    @Test
+    public void testDefaultCellSize() {
+
+	TestCase.assertEquals(0, new BigDecimal("0.01").compareTo(new AggregatedTRIGGERConnectorSetting().getStationCellSize()));
     }
 
     @Test

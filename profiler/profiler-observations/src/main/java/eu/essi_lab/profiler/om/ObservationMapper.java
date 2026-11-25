@@ -478,7 +478,7 @@ public class ObservationMapper {
     }
 
     private JSONObservation createObservation(String view, ObservationType type) {
-	if (view == null || !(view.equals("i-change") || view.equals("trigger"))) {
+	if (view == null || !(view.equals("i-change") || view.equals("trigger") || view.equals("aggregated-trigger"))) {
 	    return new JSONObservation(type);
 	} else {
 	    return new IchangeJSONObservation(type);

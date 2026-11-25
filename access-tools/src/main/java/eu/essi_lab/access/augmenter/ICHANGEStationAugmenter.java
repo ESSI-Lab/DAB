@@ -140,8 +140,8 @@ public class ICHANGEStationAugmenter extends ResourceAugmenter<ICHANGEStationAug
 
 	    // aggregated-trigger uses its own themeCategory so it does not mix with production trigger WMS
 	    if ("aggregated-trigger".equals(sourceId)) {
-		record.setThemeCategory("test-trigger");
-		metadataURL = "https://gs-service-production.geodab.eu/gs-service/services/essi/view/test-trigger/info?monitoringPoint="
+		record.setThemeCategory("aggregated-trigger");
+		metadataURL = "https://gs-service-production.geodab.eu/gs-service/services/essi/view/aggregated-trigger/info?monitoringPoint="
 			+ id;
 	    } else if (resource.getSource().getEndpoint().contains("trigger-io.difa.unibo.it")
 		    || resource.getSource().getEndpoint().contains("aux.ecmwf.int")) {
