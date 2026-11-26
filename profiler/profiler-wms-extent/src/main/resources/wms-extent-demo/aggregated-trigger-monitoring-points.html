@@ -192,6 +192,27 @@
         var currentSeries = [];
         var dataCache = {};
         var chartState = null;
+        var currentGroups = [];
+
+        /*
+         * Variables plotted together in a "combined plot", matched by their title. A group is offered only when at least two
+         * of its variables are available for the station and they have the same unit (one y axis).
+         * "joiner" formats the values of a day as a single reading, e.g. 120 / 80 mmHg for the blood pressure.
+         */
+        var SERIES_GROUPS = [
+            {title: "Blood pressure", joiner: " / ", members: [
+                {title: "Average Systolic Blood Pressure", short: "Systolic"},
+                {title: "Average Diastolic Blood Pressure", short: "Diastolic"}]},
+            {title: "Body and skin temperature", members: [
+                {title: "Average Body Temperature", short: "Body"},
+                {title: "Average Skin Temperature", short: "Skin"}]},
+            {title: "Particulate matter (mass)", members: [
+                {title: "Average Mass Concentration PM1.0", short: "PM1"},
+                {title: "Average Mass Concentration PM2.5", short: "PM2.5"},
+                {title: "Average Mass Concentration PM10", short: "PM10"}]}
+        ];
+
+        var SERIES_COLORS = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd"];
 
         function apiBase(){
             return "/gs-service/services/essi/" + (token ? "token/"+token+"/" : "") + "view/"+view+"/";
@@ -379,8 +400,27 @@
                     + "</td></tr>";
             }
             html += "</table>";
+
+            currentGroups = findGroups(currentSeries);
+            if (currentGroups.length > 0) {
+                html += "<table class='sp-table sp-groups'><tr><th>Combined plot</th><th>Unit</th><th></th></tr>";
+                for (var g = 0; g < currentGroups.length; g++) {
+                    var group = currentGroups[g];
+                    var names = group.members.map(function(m){ return m.short; }).join(", ");
+                    html += "<tr>"
+                        + "<td>"+esc(group.title)+"<div class='sp-group-members'>"+esc(names)+"</div></td>"
+                        + "<td>"+esc(group.uom)+"</td>"
+                        + "<td class='sp-actions'>"
+                        +   "<button type='button' data-act='plot' data-group='"+g+"'>Plot</button> "
+                        +   "<button type='button' data-act='csv' data-group='"+g+"'>CSV</button> "
+                        +   "<button type='button' data-act='json' data-group='"+g+"'>JSON</button>"
+                        + "</td></tr>";
+                }
+                html += "</table>";
+            }
+
             setBody(html);
-            var buttons = $('sp-body').querySelectorAll('button[data-act]');
+            var buttons = $('sp-body').querySelectorAll('button[data-act][data-idx]');
             for (var b = 0; b < buttons.length; b++) {
                 buttons[b].addEventListener('click', function(){
                     var series = currentSeries[parseInt(this.getAttribute('data-idx'))];
@@ -388,6 +428,35 @@
                     onSeriesAction(series, act);
                 });
             }
+            var groupButtons = $('sp-body').querySelectorAll('button[data-act][data-group]');
+            for (var gb = 0; gb < groupButtons.length; gb++) {
+                groupButtons[gb].addEventListener('click', function(){
+                    onGroupAction(currentGroups[parseInt(this.getAttribute('data-group'))], this.getAttribute('data-act'));
+                });
+            }
+        }
+
+        // Combined plots available for the station variables (see SERIES_GROUPS)
+        function findGroups(series){
+            var groups = [];
+            for (var i = 0; i < SERIES_GROUPS.length; i++) {
+                var def = SERIES_GROUPS[i];
+                var members = [];
+                for (var j = 0; j < def.members.length; j++) {
+                    for (var k = 0; k < series.length; k++) {
+                        if (series[k].title === def.members[j].title) {
+                            members.push({series: series[k], short: def.members[j].short});
+                            break;
+                        }
+                    }
+                }
+                if (members.length < 2) continue;
+                var uom = members[0].series.uom;
+                var sameUnit = members.every(function(m){ return m.series.uom === uom; });
+                if (!sameUnit) continue;
+                groups.push({title: def.title, joiner: def.joiner || null, uom: uom, members: members});
+            }
+            return groups;
         }
 
         // Time window requested: map calendar range, restricted to the series phenomenon time
@@ -473,7 +542,58 @@
             });
         }
 
+        function onGroupAction(group, act){
+            setStatus("Loading data of "+group.title+"...");
+            Promise.all(group.members.map(function(m){ return fetchSeriesData(m.series); })).then(function(datas){
+                var parts = datas.map(function(d, i){
+                    return {label: group.members[i].short, data: d, rows: d.rows, color: SERIES_COLORS[i % SERIES_COLORS.length]};
+                });
+                var combined = {title: group.title, uom: group.uom, joiner: group.joiner, parts: parts};
+                var count = parts.reduce(function(n, p){ return n + p.rows.length; }, 0);
+                setStatus(count+" value(s) for "+group.title);
+                if (act === 'plot') {
+                    plotGroup(combined);
+                } else if (act === 'csv') {
+                    downloadGroupCsv(combined);
+                } else if (act === 'json') {
+                    downloadGroupJson(combined);
+                }
+            }).catch(function(err){
+                console.error(err);
+                setStatus("Unable to retrieve data of "+group.title+": "+err.message, true);
+            });
+        }
+
         /* ------------------------------- downloads ------------------------------- */
+
+        function groupFileBaseName(combined){
+            var name = (currentStation ? currentStation.id : "station")+"_"+combined.title;
+            return name.replace(/[^A-Za-z0-9_.-]+/g, "_");
+        }
+
+        // One row per day, one column per variable (empty when the variable has no value that day)
+        function downloadGroupCsv(combined){
+            var times = unionTimes(combined.parts);
+            var header = ["time"].concat(combined.parts.map(function(p){ return csvField(p.label); })).concat(["unit"]);
+            var lines = [header.join(",")];
+            for (var i = 0; i < times.length; i++) {
+                var cols = [csvField(new Date(times[i]).toISOString().substring(0, 19)+"Z")];
+                for (var j = 0; j < combined.parts.length; j++) {
+                    var v = combined.parts[j].byTime[times[i]];
+                    cols.push(v === undefined ? "" : v);
+                }
+                cols.push(csvField(combined.uom));
+                lines.push(cols.join(","));
+            }
+            saveBlob(groupFileBaseName(combined)+".csv", lines.join("\n"), "text/csv;charset=utf-8");
+        }
+
+        function downloadGroupJson(combined){
+            var out = {title: combined.title, series: combined.parts.map(function(p){
+                return {variable: p.data.series.title, response: p.data.raw};
+            })};
+            saveBlob(groupFileBaseName(combined)+".json", JSON.stringify(out, null, 2), "application/json");
+        }
 
         function fileBaseName(data){
             var name = (currentStation ? currentStation.id : "station")+"_"+data.series.title;
@@ -516,25 +636,81 @@
         /* --------------------------------- plot ---------------------------------- */
 
         function plotData(data){
+            plotParts({
+                title: data.series.title,
+                uom: data.series.uom,
+                joiner: null,
+                parts: [{label: data.series.title, rows: data.rows, color: SERIES_COLORS[0]}],
+                range: data.range,
+                csv: function(){ downloadCsv(data); },
+                json: function(){ downloadJson(data); }
+            });
+        }
+
+        function plotGroup(combined){
+            plotParts({
+                title: combined.title,
+                uom: combined.uom,
+                joiner: combined.joiner,
+                parts: combined.parts,
+                range: combined.parts[0].data.range,
+                csv: function(){ downloadGroupCsv(combined); },
+                json: function(){ downloadGroupJson(combined); }
+            });
+        }
+
+        // indexes the values of each part by time, and returns the sorted union of the times of all the parts
+        function unionTimes(parts){
+            var seen = {};
+            var times = [];
+            for (var i = 0; i < parts.length; i++) {
+                var p = parts[i];
+                if (!p.byTime) {
+                    p.byTime = {};
+                    for (var j = 0; j < p.rows.length; j++) {
+                        p.byTime[p.rows[j].t] = p.rows[j].v;
+                    }
+                }
+                for (var k = 0; k < p.rows.length; k++) {
+                    var t = p.rows[k].t;
+                    if (!seen[t]) { seen[t] = true; times.push(t); }
+                }
+            }
+            times.sort(function(a, b){ return a - b; });
+            return times;
+        }
+
+        // plots one or more series (parts) sharing the same unit
+        function plotParts(plot){
             var wrap = $('sp-chart-wrap');
             wrap.style.display = 'block';
-            $('sp-chart-title').textContent = data.series.title + (data.series.uom ? " ("+data.series.uom+")" : "");
+            $('sp-chart-title').textContent = plot.title + (plot.uom ? " ("+plot.uom+")" : "");
             var actions = $('sp-chart-actions');
             actions.innerHTML = "<button type='button' id='sp-dl-csv'>Download CSV</button> <button type='button' id='sp-dl-json'>Download JSON</button>";
-            $('sp-dl-csv').addEventListener('click', function(){ downloadCsv(data); });
-            $('sp-dl-json').addEventListener('click', function(){ downloadJson(data); });
+            $('sp-dl-csv').addEventListener('click', plot.csv);
+            $('sp-dl-json').addEventListener('click', plot.json);
 
-            drawTrack(data.rows);
+            drawTrack(plot.parts[0].rows);
 
-            if (data.rows.length === 0) {
-                $('sp-chart-info').textContent = "No values in the selected period ("+shortDate(isoNoMillis(data.range.from))+" / "+shortDate(isoNoMillis(data.range.to))+")";
+            var times = unionTimes(plot.parts);
+
+            var legend = "";
+            if (plot.parts.length > 1) {
+                legend = plot.parts.map(function(p){
+                    return "<span class='sp-legend'><span class='sp-legend-color' style='background:"+p.color+"'></span>"+esc(p.label)+"</span>";
+                }).join(" ")+"<br/>";
+            }
+
+            if (times.length === 0) {
+                $('sp-chart-info').innerHTML = legend+esc("No values in the selected period ("+shortDate(isoNoMillis(plot.range.from))+" / "+shortDate(isoNoMillis(plot.range.to))+")");
                 var c = $('sp-chart');
                 c.getContext('2d').clearRect(0, 0, c.width, c.height);
                 chartState = null;
                 return;
             }
-            $('sp-chart-info').textContent = data.rows.length+" values, "+shortDate(data.rows[0].iso)+" / "+shortDate(data.rows[data.rows.length-1].iso);
-            chartState = {rows: data.rows, uom: data.series.uom, hover: -1};
+            var first = new Date(times[0]).toISOString(), last = new Date(times[times.length-1]).toISOString();
+            $('sp-chart-info').innerHTML = legend+esc(times.length+(plot.parts.length > 1 ? " days, " : " values, ")+shortDate(first)+" / "+shortDate(last));
+            chartState = {parts: plot.parts, times: times, uom: plot.uom, joiner: plot.joiner, hover: -1};
             drawChart();
         }
 
@@ -592,16 +768,20 @@
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.clearRect(0, 0, cssW, cssH);
 
-            var rows = chartState.rows;
+            var parts = chartState.parts;
+            var times = chartState.times;
             var padL = 52, padR = 12, padT = 10, padB = 28;
             var w = cssW - padL - padR, h = cssH - padT - padB;
 
-            var tmin = rows[0].t, tmax = rows[rows.length-1].t;
+            var tmin = times[0], tmax = times[times.length-1];
             if (tmin === tmax) { tmin -= 3600000; tmax += 3600000; }
             var vmin = Infinity, vmax = -Infinity;
-            for (var i = 0; i < rows.length; i++) {
-                if (rows[i].v < vmin) vmin = rows[i].v;
-                if (rows[i].v > vmax) vmax = rows[i].v;
+            for (var p = 0; p < parts.length; p++) {
+                for (var i = 0; i < parts[p].rows.length; i++) {
+                    var rv = parts[p].rows[i].v;
+                    if (rv < vmin) vmin = rv;
+                    if (rv > vmax) vmax = rv;
+                }
             }
             var yt = niceTicks(vmin, vmax, 5);
             var ylo = Math.min(vmin, yt.ticks[0]), yhi = Math.max(vmax, yt.ticks[yt.ticks.length-1]);
@@ -645,31 +825,55 @@
             ctx.moveTo(padL + 0.5, padT); ctx.lineTo(padL + 0.5, padT + h + 0.5); ctx.lineTo(padL + w, padT + h + 0.5);
             ctx.stroke();
 
-            // line
-            ctx.strokeStyle = "#1f77b4";
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            for (var j = 0; j < rows.length; j++) {
-                var px = X(rows[j].t), py = Y(rows[j].v);
-                if (j === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-            }
-            ctx.stroke();
+            // one line per part
+            for (var s = 0; s < parts.length; s++) {
+                var rows = parts[s].rows;
+                ctx.strokeStyle = parts[s].color;
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                for (var j = 0; j < rows.length; j++) {
+                    var px = X(rows[j].t), py = Y(rows[j].v);
+                    if (j === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                }
+                ctx.stroke();
 
-            // markers when there are few points
-            if (rows.length <= 150) {
-                ctx.fillStyle = "#1f77b4";
-                for (var q = 0; q < rows.length; q++) {
-                    ctx.beginPath(); ctx.arc(X(rows[q].t), Y(rows[q].v), 2.5, 0, 2 * Math.PI); ctx.fill();
+                // markers when there are few points
+                if (rows.length <= 150) {
+                    ctx.fillStyle = parts[s].color;
+                    for (var q = 0; q < rows.length; q++) {
+                        ctx.beginPath(); ctx.arc(X(rows[q].t), Y(rows[q].v), 2.5, 0, 2 * Math.PI); ctx.fill();
+                    }
                 }
             }
 
-            // hover
+            // hover: the values of all the parts at the nearest time
             if (chartState.hover >= 0) {
-                var hr = rows[chartState.hover];
-                var hx = X(hr.t), hy = Y(hr.v);
-                ctx.fillStyle = "#d62728";
-                ctx.beginPath(); ctx.arc(hx, hy, 4, 0, 2 * Math.PI); ctx.fill();
-                var label = hr.iso.substring(0, 19).replace("T", " ")+"  "+hr.v+(chartState.uom ? " "+chartState.uom : "");
+                var ht = times[chartState.hover];
+                var hx = X(ht);
+                var hy = padT + h;
+                var values = [];
+                ctx.strokeStyle = "#bbb";
+                ctx.beginPath(); ctx.moveTo(Math.round(hx) + 0.5, padT); ctx.lineTo(Math.round(hx) + 0.5, padT + h); ctx.stroke();
+                for (var u = 0; u < parts.length; u++) {
+                    var hv = parts[u].byTime[ht];
+                    values.push(hv);
+                    if (hv === undefined) continue;
+                    var y0 = Y(hv);
+                    if (y0 < hy) hy = y0;
+                    ctx.fillStyle = parts[u].color;
+                    ctx.beginPath(); ctx.arc(hx, y0, 4, 0, 2 * Math.PI); ctx.fill();
+                }
+                var unit = chartState.uom ? " "+chartState.uom : "";
+                var valueText;
+                if (parts.length === 1) {
+                    valueText = values[0]+unit;
+                } else if (chartState.joiner) {
+                    // e.g. 120 / 80 mmHg
+                    valueText = values.map(function(v){ return v === undefined ? "-" : v; }).join(chartState.joiner)+unit;
+                } else {
+                    valueText = parts.map(function(pt, n){ return pt.label+" "+(values[n] === undefined ? "-" : values[n]); }).join(", ")+unit;
+                }
+                var label = new Date(ht).toISOString().substring(0, 19).replace("T", " ")+"  "+valueText;
                 ctx.font = "11px sans-serif";
                 var tw = ctx.measureText(label).width + 10;
                 var bx = Math.min(Math.max(hx - tw / 2, padL), cssW - padR - tw);
@@ -687,17 +891,17 @@
             if (!chartState || !chartState.X) return;
             var rect = $('sp-chart').getBoundingClientRect();
             var x = ev.clientX - rect.left;
-            var rows = chartState.rows;
-            // binary search of the nearest point by time
-            var tmin = rows[0].t, tmax = rows[rows.length-1].t;
+            var times = chartState.times;
+            // binary search of the nearest time
+            var tmin = times[0], tmax = times[times.length-1];
             if (tmin === tmax) { tmin -= 3600000; tmax += 3600000; }
             var t = tmin + (x - chartState.padL) / chartState.w * (tmax - tmin);
-            var lo = 0, hi = rows.length - 1;
+            var lo = 0, hi = times.length - 1;
             while (hi - lo > 1) {
                 var mid = (lo + hi) >> 1;
-                if (rows[mid].t < t) lo = mid; else hi = mid;
+                if (times[mid] < t) lo = mid; else hi = mid;
             }
-            var idx = Math.abs(rows[lo].t - t) <= Math.abs(rows[hi].t - t) ? lo : hi;
+            var idx = Math.abs(times[lo] - t) <= Math.abs(times[hi] - t) ? lo : hi;
             if (idx !== chartState.hover) {
                 chartState.hover = idx;
                 drawChart();
@@ -877,6 +1081,29 @@
 #sp-chart {
 	display: block;
 	width: 100%;
+}
+
+.sp-groups {
+	margin-top: 8px;
+}
+
+.sp-group-members {
+	color: #777;
+	font-size: 11px;
+}
+
+.sp-legend {
+	white-space: nowrap;
+	margin-right: 8px;
+}
+
+.sp-legend-color {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	margin-right: 4px;
+	vertical-align: middle;
+	border-radius: 2px;
 }
 
 #sp-chart-info {
