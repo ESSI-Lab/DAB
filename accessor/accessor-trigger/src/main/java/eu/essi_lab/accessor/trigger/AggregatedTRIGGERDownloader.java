@@ -21,11 +21,30 @@ package eu.essi_lab.accessor.trigger;
  * #L%
  */
 
-import com.google.common.collect.Lists;
-import eu.essi_lab.access.DataDownloader;
+import java.io.File;
+import java.io.InputStream;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.net.http.HttpResponse;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.GregorianCalendar;
+import java.util.List;
+import java.util.Optional;
+import java.util.TimeZone;
+import java.util.TreeMap;
+
+import javax.xml.datatype.DatatypeFactory;
+
+import org.cuahsi.waterml._1.ValueSingleVariable;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import eu.essi_lab.access.wml.TimeSeriesTemplate;
 import eu.essi_lab.access.wml.WMLDataDownloader;
-import eu.essi_lab.iso.datamodel.classes.BoundingPolygon;
+import eu.essi_lab.accessor.trigger.AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES;
 import eu.essi_lab.iso.datamodel.classes.GeographicBoundingBox;
 import eu.essi_lab.iso.datamodel.classes.TemporalExtent;
 import eu.essi_lab.jaxb.common.CommonNameSpaceContext;
@@ -37,42 +56,40 @@ import eu.essi_lab.lib.utils.IOStreamUtils;
 import eu.essi_lab.lib.utils.ISO8601DateTimeUtils;
 import eu.essi_lab.model.exceptions.ErrorInfo;
 import eu.essi_lab.model.exceptions.GSException;
-import eu.essi_lab.model.resource.data.*;
+import eu.essi_lab.model.resource.data.CRS;
+import eu.essi_lab.model.resource.data.DataDescriptor;
+import eu.essi_lab.model.resource.data.DataFormat;
+import eu.essi_lab.model.resource.data.DataType;
+import eu.essi_lab.model.resource.data.Unit;
 import eu.essi_lab.model.resource.data.dimension.ContinueDimension;
 import eu.essi_lab.model.resource.data.dimension.DataDimension;
-import eu.essi_lab.netcdf.timeseries.NetCDFVariable;
-import eu.essi_lab.netcdf.trajectory.H13SingleTrajectoryWriter;
-import eu.essi_lab.netcdf.trajectory.SimpleTrajectory;
-import org.cuahsi.waterml._1.ObjectFactory;
-import org.cuahsi.waterml._1.ValueSingleVariable;
-import org.json.JSONArray;
-import org.json.JSONObject;
-import ucar.nc2.constants.FeatureType;
-import ucar.nc2.ft.FeatureDataset;
-import ucar.nc2.ft.FeatureDatasetFactoryManager;
 
-import javax.xml.datatype.DatatypeFactory;
-import javax.xml.datatype.XMLGregorianCalendar;
-import java.io.File;
-import java.io.InputStream;
-import java.math.BigDecimal;
-import java.net.http.HttpResponse;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.util.*;
-import eu.essi_lab.accessor.trigger.AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES;
-
-public class AggregatedTRIGGERDownloader extends DataDownloader {
+/**
+ * Downloads the daily values of an aggregated TRIGGER variable (one user, one <code>*_mean</code> field) as a WaterML 1.1
+ * time series. Station model (see {@link AggregatedTRIGGERConnector}): the series is located at the station point computed
+ * at harvesting time, so <code>gps_daily</code> is not queried here (most days have a value but no GPS fix).
+ *
+ * @author Roberto
+ */
+public class AggregatedTRIGGERDownloader extends WMLDataDownloader {
 
     private static final String AGGREGATED_TRIGGER_DOWNLOADER_ERROR = "AGGREGATED_TRIGGER_DOWNLOADER_ERROR";
-    private Downloader downloader;
 
-    public AggregatedTRIGGERDownloader() {
-	downloader = new Downloader();
-    }
+    /**
+     * 10000 is the maximum <code>limit</code> value allowed by the TRIGGER API specification; daily tables have one row
+     * per day, so it is never reached for a single user
+     */
+    private static final String LIMIT_PARAM = "limit=10000";
+
+    /**
+     * The TRIGGER API does not use conventional HTTP status codes for an invalid/expired token: it replies with
+     * <code>201</code> and a plain-text body containing this marker instead of 401/403.
+     */
+    private static final String INVALID_TOKEN_MARKER = "invalid token provided";
 
     @Override
     public boolean canDownload() {
+
 	return (online.getFunctionCode() != null && //
 		online.getFunctionCode().equals("download") && //
 		online.getLinkage() != null && //
@@ -82,94 +99,33 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 
     @Override
     public List<DataDescriptor> getRemoteDescriptors() throws GSException {
+
 	List<DataDescriptor> ret = new ArrayList<>();
 
 	DataDescriptor descriptor = new DataDescriptor();
-
-
-	descriptor.setDataType(DataType.TRAJECTORY);
-	descriptor.setDataFormat(DataFormat.NETCDF());
+	descriptor.setDataType(DataType.TIME_SERIES);
+	descriptor.setDataFormat(DataFormat.WATERML_1_1());
 	descriptor.setCRS(CRS.EPSG_4326());
 
-
-	//
-	// spatial extent
-	//
-	Iterator<BoundingPolygon> iterator = resource.getHarmonizedMetadata().getCoreMetadata().getDataIdentification()
-		.getBoundingPolygons();
-	Double south = null;
-	Double north = null;
-	Double east = null;
-	Double west = null;
-	Double top = null;
-	Double bottom = null;
-	if (iterator != null) {
-	    while (iterator.hasNext()) {
-		BoundingPolygon polygon = iterator.next();
-		List<List<Double>> multiPoints = polygon.getMultiPoints();
-		for (List<Double> m : multiPoints) {
-		    Double lat = m.get(0);
-		    Double lon = m.get(1);
-		    if (south == null || lat < south) {
-			south = lat;
-		    }
-		    if (north == null || lat > north) {
-			north = lat;
-		    }
-		    if (west == null || lon < west) {
-			west = lon;
-		    }
-		    if (east == null || lon > east) {
-			east = lon;
-		    }
-		    Double alt = m.get(2);
-		    if (bottom == null || alt < bottom) {
-			bottom = alt;
-		    }
-		    if (top == null || alt > top) {
-			top = alt;
-		    }
-		}
-	    }
+	GeographicBoundingBox bbox = resource.getHarmonizedMetadata().getCoreMetadata().getBoundingBox();
+	if (bbox != null && bbox.getNorth() != null && bbox.getEast() != null) {
+	    descriptor.setEPSG4326SpatialDimensions(bbox.getNorth(), bbox.getEast());
 	}
 
-	descriptor.setEPSG4326SpatialDimensions(north, east, south, west);
-	descriptor.getFirstSpatialDimension().getContinueDimension().setLowerTolerance(0.01);
-	descriptor.getFirstSpatialDimension().getContinueDimension().setUpperTolerance(0.01);
-	descriptor.getSecondSpatialDimension().getContinueDimension().setLowerTolerance(0.01);
-	descriptor.getSecondSpatialDimension().getContinueDimension().setUpperTolerance(0.01);
-
-	if (bottom != null && top != null) {
-	    descriptor.setVerticalDimension(bottom, top);
-	}
-
-	//
-	// temp extent
-	//
 	TemporalExtent extent = resource.getHarmonizedMetadata().getCoreMetadata().getTemporalExtent();
+	if (extent != null) {
 
-	String startDate = extent.getBeginPosition();
-	String endDate = extent.getEndPosition();
+	    Optional<Date> begin = ISO8601DateTimeUtils.parseISO8601ToDate(extent.getBeginPosition());
+	    Optional<Date> end = ISO8601DateTimeUtils.parseISO8601ToDate(extent.getEndPosition());
 
-	if (extent.isEndPositionIndeterminate()) {
-	    endDate = ISO8601DateTimeUtils.getISO8601DateTime();
-	}
+	    if (begin.isPresent() && end.isPresent()) {
 
-	Optional<Date> optionalBegin = ISO8601DateTimeUtils.parseISO8601ToDate(startDate);
-	Optional<Date> optionalEnd = ISO8601DateTimeUtils.parseISO8601ToDate(endDate);
+		descriptor.setTemporalDimension(begin.get(), end.get());
 
-	if (optionalBegin.isPresent() && optionalEnd.isPresent()) {
-
-	    Date begin = optionalBegin.get();
-	    Date end = optionalEnd.get();
-
-	    descriptor.setTemporalDimension(begin, end);
-
-	    DataDimension temporalDimension = descriptor.getTemporalDimension();
-	    Long oneDayInMilliseconds = 1000 * 60 * 60 * 24l;
-
-	    temporalDimension.getContinueDimension().setLowerTolerance(oneDayInMilliseconds);
-	    temporalDimension.getContinueDimension().setUpperTolerance(oneDayInMilliseconds);
+		long oneDay = 1000L * 60 * 60 * 24;
+		descriptor.getTemporalDimension().getContinueDimension().setLowerTolerance(oneDay);
+		descriptor.getTemporalDimension().getContinueDimension().setUpperTolerance(oneDay);
+	    }
 	}
 
 	ret.add(descriptor);
@@ -179,218 +135,141 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 
     @Override
     public File download(DataDescriptor descriptor) throws GSException {
-	Exception ex = null;
 
 	try {
 
-	    Date begin = null;
-	    Date end = null;
-
-	    ObjectFactory factory = new ObjectFactory();
-
-	    String startString = null;
-	    String endString = null;
+	    Optional<Date> start = Optional.empty();
+	    Optional<Date> end = Optional.empty();
 
 	    DataDimension dimension = descriptor.getTemporalDimension();
-
 	    if (dimension != null && dimension.getContinueDimension().getUom().equals(Unit.MILLI_SECOND)) {
 
-		ContinueDimension sizedDimension = dimension.getContinueDimension();
-
-		begin = new Date(sizedDimension.getLower().longValue());
-		end = new Date(sizedDimension.getUpper().longValue());
-
-		startString = ISO8601DateTimeUtils.getISO8601DateTime(begin);
-		endString = ISO8601DateTimeUtils.getISO8601DateTime(end);
+		ContinueDimension continueDimension = dimension.getContinueDimension();
+		start = Optional.of(new Date(continueDimension.getLower().longValue()));
+		end = Optional.of(new Date(continueDimension.getUpper().longValue()));
 	    }
 
-	    if (startString == null || endString == null) {
+	    // the online name built by AggregatedTRIGGERMapper is "<userId>:<variable>"
+	    String[] splittedName = online.getName().split(":");
+	    String varId = splittedName[splittedName.length - 1];
 
-		startString = ISO8601DateTimeUtils.getISO8601Date(new Date(System.currentTimeMillis() - 24 * 60 * 60 * 1000L));
-		endString = ISO8601DateTimeUtils.getISO8601Date(new Date());
-	    }
-
-	    List<JSONObject> ret = new ArrayList<>();
-	    ret = getData(online.getLinkage());
-	    String identifier = online.getName();
-	    String[] splittedId = identifier.split(":");
-	    String varId = (splittedId.length > 2) ? splittedId[splittedId.length - 1] : splittedId[1];
-	    // String varId = splittedId[1];
-
-	    // Optional<String> dataResponse = downloader.downloadString(online.getLinkage());
-
-	    // if (dataResponse.isPresent()) {
-	    //
-	    // Iterable<CSVRecord> records = new ArrayList<CSVRecord>();
-	    //
-	    // try {
-	    // // delimiter seems to be ; by default
-	    // Reader in = new StringReader(dataResponse.get());
-	    // String d = ";";
-	    // char delimiter = d.charAt(0);
-	    // records = CSVFormat.RFC4180.withDelimiter(delimiter).withFirstRecordAsHeader().parse(in);
-	    //
-	    // } catch (Exception e) {
-	    // GSLoggerFactory.getLogger(this.getClass()).error(e.getMessage());
-	    // Reader reader = new StringReader(dataResponse.get());
-	    // records = null;
-	    // try {
-	    // records = CSVFormat.RFC4180.withFirstRecordAsHeader().parse(reader);
-	    // } catch (IOException e1) {
-	    // // TODO Auto-generated catch block
-	    // e1.printStackTrace();
-	    // }
-	    // }
-
-	    Optional<Date> optStart = ISO8601DateTimeUtils.parseISO8601ToDate(startString);
-	    Optional<Date> optEnd = ISO8601DateTimeUtils.parseISO8601ToDate(endString);
-
-	    GeographicBoundingBox bbox = resource.getHarmonizedMetadata().getCoreMetadata().getBoundingBox();
-
-	    File tempFile;
-	    boolean isTemperature = false;
 	    AGGREGATED_TRIGGER_VARIABLES var = AGGREGATED_TRIGGER_VARIABLES.decode(varId);
 	    if (var == null) {
 		throw new IllegalStateException("Unknown TRIGGER aggregated variable: " + varId);
 	    }
-	    String units = var.getUnits();
-	    if (units.contains("°C")) {
-		units = units.replace("°C", "K");
-		isTemperature = true;
-	    }
 
 	    // the linkage built by AggregatedTRIGGERMapper is "<BASE_URL><table>?where=userId=<id>"
-	    String userId = online.getLinkage().split("where=userId=")[1];
-	    String gpsLinkage = AggregatedTRIGGERConnector.BASE_URL + "gps_daily?where=userId=" + userId + "&limit=100000";
+	    String[] splittedLinkage = online.getLinkage().split("where=userId=");
+	    String tableUrl = splittedLinkage[0];
+	    String userId = splittedLinkage[1];
 
-	    List<JSONObject> gpsResult = getData(gpsLinkage);
+	    // only the needed column and days are requested: full rows also carry hourly profiles and counters
+	    List<JSONObject> rows = getData(
+		    tableUrl + "select=date," + var.getJsonField() + "&" + getWhereClause(userId, start, end) + "&" + LIMIT_PARAM);
 
-	    // aggregated tables carry one row per day (a "date" field, no hour/minute/second), so the trajectory
-	    // is correlated day-by-day rather than by exact timestamp
-	    Map<String, TRIGGERTimePosition> posMap = new HashMap<String, TRIGGERTimePosition>();
-	    for (JSONObject jO : gpsResult) {
-		String dateString = jO.optString("date", null);
-		if (dateString == null) {
-		    continue;
-		}
-		Double lon = jO.optDouble("longitude_mean");
-		Double lat = jO.optDouble("latitude_mean");
-		LocalDate date = LocalDate.parse(dateString);
-		LocalDateTime dateTime = date.atStartOfDay();
-		TRIGGERTimePosition tp = new TRIGGERTimePosition(lon, lat, dateTime);
-		posMap.put(dateString, tp);
+	    TreeMap<Date, BigDecimal> values = getValues(rows, var, start, end);
+
+	    TimeSeriesTemplate template = getTimeSeriesTemplate(getClass().getSimpleName(), ".wml");
+
+	    for (java.util.Map.Entry<Date, BigDecimal> entry : values.entrySet()) {
+
+		ValueSingleVariable v = new ValueSingleVariable();
+		v.setValue(entry.getValue());
+
+		GregorianCalendar calendar = new GregorianCalendar(TimeZone.getTimeZone("GMT"));
+		calendar.setTime(entry.getKey());
+		v.setDateTimeUTC(DatatypeFactory.newInstance().newXMLGregorianCalendar(calendar));
+
+		addValue(template, v);
 	    }
 
-	    tempFile = File.createTempFile(getClass().getSimpleName(), ".nc");
-	    tempFile.deleteOnExit();
-	    H13SingleTrajectoryWriter writer = new H13SingleTrajectoryWriter(tempFile.getAbsolutePath());
-
-	    SimpleTrajectory trajectory = new SimpleTrajectory();
-	    trajectory.setIdentifier(online.getIdentifier());
-	    trajectory.setName(online.getName());
-	    trajectory.setDescription(online.getDescription());
-
-	    List<Double> lats = new ArrayList<>();
-	    List<Double> lons = new ArrayList<>();
-	    List<Double> alts = new ArrayList<>();
-	    List<Long> times = new ArrayList<>();
-	    List<Integer> temperatures = new ArrayList<>();
-
-	    for (JSONObject obj : ret) {
-
-		String dateString = obj.optString("date", null);
-		if (dateString == null) {
-		    continue;
-		}
-
-		LocalDate date = LocalDate.parse(dateString);
-		Date parsed = convertToDate(date.getYear(), date.getMonthValue(), date.getDayOfMonth(), 0, 0, 0, null);
-
-		TRIGGERTimePosition timePosition = posMap.get(dateString);
-		if (timePosition != null) {
-		    Double lat = timePosition.getLatitude();
-		    Double lon = timePosition.getLongitude();
-
-		    BigDecimal value = obj.optBigDecimal(var.getJsonField(), null);
-
-		    if (value != null) {
-
-			if (isTemperature) {
-			    // from Celsius to Kelvin
-			    BigDecimal kelvin = new BigDecimal("273.15");
-			    value = value.add(kelvin);
-			}
-
-			value = value.setScale(2, BigDecimal.ROUND_FLOOR);
-			int valueInteger = value.multiply(new BigDecimal(100)).intValue();
-
-			if (parsed != null && optStart.isPresent() && optEnd.isPresent()) {
-			    if (!isValid(optStart.get(), optEnd.get(), parsed)) {
-				continue;
-			    }
-
-			    lats.add(lat.doubleValue());
-			    lons.add(lon.doubleValue());
-			    alts.add(null);
-			    times.add(parsed.getTime());
-			    temperatures.add(valueInteger);
-
-			}
-		    }
-		}
+	    if (values.isEmpty()) {
+		GSLoggerFactory.getLogger(getClass()).info("No values of {} for user {} in the requested period", var, userId);
 	    }
 
-	    NetCDFVariable<Long> timeVariable = new NetCDFVariable<>("time", times, "milliseconds since 1970-01-01 00:00:00",
-		    ucar.ma2.DataType.LONG);
-	    NetCDFVariable<Double> latVariable = new NetCDFVariable<>("lat", lats, "degrees_north", ucar.ma2.DataType.DOUBLE);
-	    NetCDFVariable<Double> lonVariable = new NetCDFVariable<>("lon", lons, "degrees_east", ucar.ma2.DataType.DOUBLE);
-	    NetCDFVariable<Double> altVariable = new NetCDFVariable<>("z", alts, "m", ucar.ma2.DataType.DOUBLE);
-	    NetCDFVariable<Integer> temperatureVariable = new NetCDFVariable<>(var.getLabel(), temperatures, units, ucar.ma2.DataType.INT);
-	    temperatureVariable.addAttribute("long_name", var.getLabel());
-	    temperatureVariable.addAttribute("scale_factor", .01);
-	    NetCDFVariable[] variables = new NetCDFVariable[] { temperatureVariable };
-	    writer.write(trajectory, timeVariable, latVariable, lonVariable, altVariable, variables);
+	    // an empty period gives an empty series, not an error
+	    return template.getDataFile();
 
-	    FeatureDataset dataset = FeatureDatasetFactoryManager.open(FeatureType.TRAJECTORY, tempFile.getAbsolutePath(), null, null);
-	    List<ucar.nc2.Attribute> attributes = dataset.getDataVariables().get(0).getAttributes();
-	    for (ucar.nc2.Attribute a : attributes) {
-		GSLoggerFactory.getLogger(getClass()).info("Attribute: " + a.getShortName() + " " + a.toString());
-	    }
-	    dataset.close();
+	} catch (GSException e) {
 
-	    return tempFile;
+	    throw e;
 
 	} catch (Exception e) {
 
-	    ex = e;
+	    throw GSException.createException(//
+		    getClass(), //
+		    e.getMessage(), //
+		    null, //
+		    ErrorInfo.ERRORTYPE_INTERNAL, //
+		    ErrorInfo.SEVERITY_ERROR, //
+		    AGGREGATED_TRIGGER_DOWNLOADER_ERROR, //
+		    e);
 	}
-
-	throw GSException.createException(//
-		getClass(), //
-		ex.getMessage(), //
-		null, //
-		ErrorInfo.ERRORTYPE_INTERNAL, //
-		ErrorInfo.SEVERITY_ERROR, //
-		"TRIGGER ERROR");
     }
 
     /**
-     * The TRIGGER API does not use conventional HTTP status codes for an invalid/expired token: it replies with
-     * <code>201</code> and a plain-text body containing this marker instead of 401/403.
+     * Extracts the daily values of a variable, skipping null values, days in the future and days outside the requested
+     * period. Values are rounded to 2 decimals and kept in the native API units.
+     *
+     * @param rows the API rows, with <code>date</code> and the variable field
+     * @return day (00:00 UTC) -> value, sorted by day
      */
-    private static final String INVALID_TOKEN_MARKER = "invalid token provided";
+    static TreeMap<Date, BigDecimal> getValues(List<JSONObject> rows, AGGREGATED_TRIGGER_VARIABLES var, Optional<Date> start,
+	    Optional<Date> end) {
 
-    private List<JSONObject> getData(String linkage) throws Exception {
+	TreeMap<Date, BigDecimal> out = new TreeMap<>();
 
-	ArrayList<JSONObject> out = Lists.newArrayList();
+	for (JSONObject row : rows) {
+
+	    String date = row.optString("date", null);
+	    if (date == null || date.isEmpty() || AggregatedTRIGGERConnector.isFutureDay(date)) {
+		continue;
+	    }
+
+	    BigDecimal value = row.optBigDecimal(var.getJsonField(), null);
+	    if (value == null) {
+		continue;
+	    }
+
+	    Date day = Date.from(LocalDate.parse(date).atStartOfDay().toInstant(ZoneOffset.UTC));
+
+	    // the API filters by day: this also drops the request bounds that fall within a day
+	    if ((start.isPresent() && day.before(start.get())) || (end.isPresent() && day.after(end.get()))) {
+		continue;
+	    }
+
+	    out.put(day, value.setScale(2, RoundingMode.HALF_UP));
+	}
+
+	return out;
+    }
+
+    /**
+     * Builds the <code>where</code> parameter filtering by user and, if available, by day range. The API supports the
+     * <code>&gt;=</code>/<code>&lt;=</code> operators on <code>date</code> (inclusive), comma separated conditions are
+     * in AND; the operators are URL encoded since they are not allowed in a URI.
+     */
+    static String getWhereClause(String userId, Optional<Date> start, Optional<Date> end) {
+
+	String where = "where=userId=" + userId;
+	if (start.isPresent()) {
+	    where += ",date%3E%3D" + ISO8601DateTimeUtils.getISO8601Date(start.get());
+	}
+	if (end.isPresent()) {
+	    where += ",date%3C%3D" + ISO8601DateTimeUtils.getISO8601Date(end.get());
+	}
+	return where;
+    }
+
+    private List<JSONObject> getData(String linkage) throws GSException {
+
+	List<JSONObject> out = new ArrayList<>();
 
 	if (AggregatedTRIGGERConnector.TRIGGER_TOKEN == null) {
 	    AggregatedTRIGGERConnector.TRIGGER_TOKEN = AggregatedTRIGGERConnector.getBearerToken();
 	}
 
-
 	String body;
-
 
 	try {
 	    HttpResponse<InputStream> triggerResponse = new Downloader().downloadResponse(//
@@ -400,10 +279,9 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 	    int statusCode = triggerResponse.statusCode();
 	    body = readBody(triggerResponse);
 
-
 	    if (statusCode >= 500) {
 		// a server-side failure: retrying with a fresh token won't help, so don't bother
-		GSLoggerFactory.getLogger(AggregatedTRIGGERConnector.class).error(
+		GSLoggerFactory.getLogger(getClass()).error(
 			"TRIGGER aggregated API returned HTTP {} for {} - service appears unavailable, skipping", statusCode, linkage);
 		return out;
 	    }
@@ -416,7 +294,7 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 			linkage.trim(), HttpHeaderUtils.build("token", AggregatedTRIGGERConnector.TRIGGER_TOKEN));
 
 		if (triggerResponse.statusCode() >= 500) {
-		    GSLoggerFactory.getLogger(AggregatedTRIGGERConnector.class).error(
+		    GSLoggerFactory.getLogger(getClass()).error(
 			    "TRIGGER aggregated API returned HTTP {} for {} - service appears unavailable, skipping",
 			    triggerResponse.statusCode(), linkage);
 		    return out;
@@ -425,14 +303,13 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 		body = readBody(triggerResponse);
 	    }
 
-
-	    GSLoggerFactory.getLogger(AggregatedTRIGGERConnector.class).info("Got " + linkage);
+	    GSLoggerFactory.getLogger(getClass()).info("Got {}", linkage);
 
 	} catch (Exception e) {
-	    GSLoggerFactory.getLogger(AggregatedTRIGGERConnector.class).error("Unable to retrieve " + linkage);
+	    GSLoggerFactory.getLogger(getClass()).error("Unable to retrieve {}", linkage);
 	    throw GSException.createException(//
-		    AggregatedTRIGGERConnector.class, //
-		    "Unable to retrieve " + linkage + " after several tries", //
+		    getClass(), //
+		    "Unable to retrieve " + linkage, //
 		    null, //
 		    ErrorInfo.ERRORTYPE_SERVICE, //
 		    ErrorInfo.SEVERITY_ERROR, //
@@ -442,11 +319,8 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 	if (body != null) {
 
 	    JSONArray array = new JSONArray(body);
-
 	    for (int i = 0; i < array.length(); i++) {
-
-		JSONObject object = array.getJSONObject(i);
-		out.add(object);
+		out.add(array.getJSONObject(i));
 	    }
 	}
 
@@ -466,34 +340,21 @@ public class AggregatedTRIGGERDownloader extends DataDownloader {
 	return body;
     }
 
-    public Date convertToDate(int year, int month, int day, int hour, int minute, int second, Integer microseconds) {
-	Calendar calendar = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
-	calendar.set(year, month - 1, day, hour, minute, second);
-	if (microseconds != null) {
-	    // Convert microseconds to milliseconds (1 microsecond = 1000 milliseconds)
-	    long milliseconds = microseconds / 1000L;
-	    // Add the milliseconds to the existing time
-	    calendar.add(Calendar.MILLISECOND, (int) milliseconds);
-	}
-	return calendar.getTime();
-    }
-
-    private boolean isValid(Date startDate, Date endDate, Date date) {
-	return (!date.before(startDate)) && (!date.after(endDate));
-    }
-
     @Override
     public boolean canConnect() throws GSException {
+
 	try {
-	    return !AggregatedTRIGGERConnector.getResponse(online.getLinkage()).isEmpty();
+	    String response = AggregatedTRIGGERConnector.getResponse(online.getLinkage());
+	    return response != null && !response.isEmpty();
 	} catch (Exception e) {
-	    e.printStackTrace();
+	    GSLoggerFactory.getLogger(getClass()).error(e);
 	}
 	return false;
     }
 
     @Override
     public boolean canSubset(String dimensionName) {
+
 	if (dimensionName == null) {
 	    return false;
 	}

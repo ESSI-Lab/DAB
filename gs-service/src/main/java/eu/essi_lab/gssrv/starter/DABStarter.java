@@ -1173,6 +1173,7 @@ public class DABStarter implements ConfigurationChangeListener {
 	    break;
 	case ACCESS:
 	    WMSGetMapHandler.getCachedLayer(WMSLayer.TRIGGER_MONITORING_POINTS);
+	    WMSGetMapHandler.getCachedLayer(WMSLayer.AGGREGATED_TRIGGER_MONITORING_POINTS);
 	    WMSGetMapHandler.getCachedLayer(WMSLayer.ICHANGE_MONITORING_POINTS);
 	    CachedCollections.getInstance()
 		    .prepare(new FeatureLayer1StationsArcticRequest(), "whos-arctic", new FeatureLayer1StationsArctic());
@@ -1192,6 +1193,7 @@ public class DABStarter implements ConfigurationChangeListener {
 	    WMSGetMapHandler.getCachedLayer(WMSLayer.EMOD_PACE_OCEANOGRAPHY_NRT);
 	    WMSGetMapHandler.getCachedLayer(WMSLayer.EMOD_PACE_PHYSICS);
 	    WMSGetMapHandler.getCachedLayer(WMSLayer.TRIGGER_MONITORING_POINTS);
+	    WMSGetMapHandler.getCachedLayer(WMSLayer.AGGREGATED_TRIGGER_MONITORING_POINTS);
 	    WMSGetMapHandler.getCachedLayer(WMSLayer.ICHANGE_MONITORING_POINTS);
 	    CachedCollections.getInstance()
 		    .prepare(new FeatureLayer1StationsArcticRequest(), "whos-arctic", new FeatureLayer1StationsArctic());

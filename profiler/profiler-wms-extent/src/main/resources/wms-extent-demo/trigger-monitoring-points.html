@@ -21,8 +21,26 @@
 	<div id="overlay">
 		<h1>TRIGGER features</h1>
 		<div id="legend"></div>
+		<div id="map-status" style="display: none;">Preparing the map points...</div>
 	</div>
 	<div id="map"></div>
+
+	<!-- Station panel: variables of the selected station/device, plot and download (OM-API) -->
+	<div id="station-panel" style="display: none;">
+		<div id="sp-header">
+			<div id="sp-title"></div>
+			<button id="sp-close" type="button" title="Close">&times;</button>
+		</div>
+		<div id="sp-body"></div>
+		<div id="sp-status"></div>
+		<div id="sp-chart-wrap" style="display: none;">
+			<div id="sp-chart-title"></div>
+			<canvas id="sp-chart"></canvas>
+			<div id="sp-chart-info"></div>
+			<div id="sp-chart-actions"></div>
+		</div>
+	</div>
+
 	<script>
     
 	var begin='2000-01-01';
@@ -48,7 +66,55 @@
             crs: L.CRS.CRS84,
             transparent: true
         }).addTo(map);
-        
+        waitForLayer();
+	}
+
+	var WMS_LAYER = 'trigger-monitoring-points';
+	var layerCheck = null;
+
+	/*
+	 * After a deploy the server prepares the point layer in background and meanwhile returns grey "loading..." tiles, which
+	 * Leaflet would keep until the page is reloaded. A small probe tile over the ocean (no points there) is requested until
+	 * it is no longer grey, then the tiles are requested again (the timestamp parameter bypasses the browser cache).
+	 */
+	function waitForLayer(){
+	    if (layerCheck) clearTimeout(layerCheck);
+	    var attempts = 0;
+	    var sw = L.CRS.EPSG3857.project(L.latLng(-40, -40)), ne = L.CRS.EPSG3857.project(L.latLng(-39, -39));
+	    function probe(){
+	        var url = apiBase()+"wms-extent?service=WMS&request=GetMap&version=1.1.1&layers="+WMS_LAYER
+	            +"&styles=&format=image%2Fpng&transparent=true&srs=EPSG%3A3857&bbox="+[sw.x, sw.y, ne.x, ne.y].join(",")
+	            +"&width=8&height=8&TIME="+begin+"/"+end+"&_ts="+Date.now();
+	        fetch(url, {credentials: 'same-origin', cache: 'no-store'}).then(function(r){
+	            return r.blob();
+	        }).then(createImageBitmap).then(function(img){
+	            var c = document.createElement('canvas');
+	            c.width = c.height = 8;
+	            var ctx = c.getContext('2d');
+	            ctx.drawImage(img, 0, 0);
+	            var px = ctx.getImageData(0, 0, 1, 1).data;
+	            // the "loading..." tile is filled with opaque light grey (192, 192, 192)
+	            var loading = px[3] === 255 && px[0] === 192 && px[1] === 192 && px[2] === 192;
+	            if (loading && ++attempts < 90) {
+	                setMapStatus(true);
+	                layerCheck = setTimeout(probe, 2000);
+	                return;
+	            }
+	            setMapStatus(false);
+	            if (attempts > 0) {
+	                wms.setParams({_ts: Date.now()});
+	            }
+	        }).catch(function(err){
+	            setMapStatus(false);
+	            console.warn("Unable to check the map layer: "+err.message);
+	        });
+	    }
+	    probe();
+	}
+
+	function setMapStatus(loading){
+	    var el = document.getElementById('map-status');
+	    if (el) el.style.display = loading ? 'block' : 'none';
 	}
 	
     function getParameterByName(name, url = window.location.href) {
@@ -92,6 +158,7 @@
                 crs: L.CRS.CRS84,
                 transparent: true
             }).addTo(map);
+            waitForLayer();
             
             L.control.calendar({
             	id: 1,
@@ -107,25 +174,40 @@
                 position: "topright",
             }).addTo(map);  
 
+            trackLayer = L.layerGroup().addTo(map);
+
+            // the panel must not propagate clicks/scroll to the map
+            var panelEl = document.getElementById('station-panel');
+            L.DomEvent.disableClickPropagation(panelEl);
+            L.DomEvent.disableScrollPropagation(panelEl);
+            document.getElementById('sp-close').addEventListener('click', closePanel);
+
             map.on('click', function(e) {
                 // The 'wmsLayer' variable contains the reference to the WMS layer already loaded on the map, from which it is possible to make the subsequent call to 'GetFeatureInfo'
-           var zoom = map.getZoom()*5;
-               var latlng= e.latlng;
-               var lat = latlng.lat;
-               var lon = latlng.lng;
-               
-            L.popup({ maxWidth: 800})
-            .setLatLng(latlng)
-            .setContent(httpGet("token/"+token+"/view/"+view+"/wms-extent?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&TIME="+begin+"/"+end+"&BBOX="+(lon-0.1/zoom)+","+(lat-0.1/zoom)+","+(lon+0.1/zoom)+","+(lat+0.1/zoom)+"&CRS=CRS:84&WIDTH=3&HEIGHT=3&STYLES=&LAYERS=trigger-monitoring-points&I=2&J=2&FEATURE_COUNT=100"))
-            .openOn(map);
-           
+                var zoom = map.getZoom()*5;
+                var latlng= e.latlng;
+                var lat = latlng.lat;
+                var lon = latlng.lng;
+
+                // GeoJSON output: it contains the platform identifier and name of the selected station(s)
+                var url = apiBase()+"wms-extent?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo"
+                    +"&INFO_FORMAT="+encodeURIComponent("application/geo+json")
+                    +"&TIME="+begin+"/"+end
+                    +"&BBOX="+(lon-0.1/zoom)+","+(lat-0.1/zoom)+","+(lon+0.1/zoom)+","+(lat+0.1/zoom)
+                    +"&CRS=CRS:84&WIDTH=3&HEIGHT=3&STYLES=&LAYERS=trigger-monitoring-points&I=2&J=2&FEATURE_COUNT=100";
+
+                fetchJson(url).then(function(geo){
+                    onStationsClicked(geo, latlng);
+                }).catch(function(err){
+                    console.error(err);
+                    showPanel();
+                    setTitle("Error");
+                    setBody("");
+                    setStatus("Unable to read the station(s): "+err.message, true);
+                });
             });
             
             L.DomUtil.addClass(map._container,'crosshair-cursor-enabled');
-
-            
-            
-            
 
             let legendHtml = '';
 
@@ -135,7 +217,6 @@
         
         })
         
-
 
 
         
@@ -149,10 +230,834 @@
           return xmlHttp.responseText;
         }
         
-      
+        /* ---------------------------------------------------------------------------------
+         * Station panel: OM-API client
+         *   GET  <base>om-api/observations?monitoringPoint=<id>            -> list of variables
+         *   GET  <base>om-api/observations?observationIdentifier=<id>&beginPosition=..&endPosition=..&includeData=true
+         *                                                                    -> data of one variable
+         * --------------------------------------------------------------------------------- */
 
-        
-           
+        var trackLayer = null;
+        var currentStation = null;
+        var currentSeries = [];
+        var dataCache = {};
+        var chartState = null;
+        var currentGroups = [];
+
+        /*
+         * The forecasts of the trigger view are ensemble statistics: each variable has one series per statistic, named by the
+         * interpolation type. The "ensemble plot" of a variable shows the min-max, 10-90 and 25-75 percentile ranges as
+         * bands around the median; the standard deviation has a different meaning and is offered only as a single series.
+         */
+        var STATISTICS_ORDER = ["Minimum", "10th Percentile", "25th Percentile", "50th Percentile", "75th Percentile",
+            "90th Percentile", "Maximum", "Standard deviation"];
+
+        var STATISTIC_SHORT = {"Minimum": "min", "10th Percentile": "P10", "25th Percentile": "P25", "50th Percentile": "median",
+            "75th Percentile": "P75", "90th Percentile": "P90", "Maximum": "max"};
+
+        // bands drawn from the outer to the inner one, then the median line
+        var ENSEMBLE_BANDS = [
+            {low: "Minimum", high: "Maximum", label: "min - max", color: "#deebf7"},
+            {low: "10th Percentile", high: "90th Percentile", label: "10 - 90%", color: "#9ecae1"},
+            {low: "25th Percentile", high: "75th Percentile", label: "25 - 75%", color: "#4292c6"}
+        ];
+        var ENSEMBLE_LINE = {statistic: "50th Percentile", label: "median", color: "#08306b"};
+
+        var SERIES_COLORS = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd"];
+
+        // values of the forecasts have many decimals: they are rounded to 2 decimals for display only
+        function fmtVal(v){
+            return (v === undefined || v === null || isNaN(v)) ? "-" : String(Math.round(v * 100) / 100);
+        }
+
+        function apiBase(){
+            return "/gs-service/services/essi/" + (token ? "token/"+token+"/" : "") + "view/"+view+"/";
+        }
+
+        function omUrl(path, params){
+            var q = [];
+            for (var k in params) {
+                if (params[k] !== null && params[k] !== undefined && params[k] !== "") {
+                    q.push(encodeURIComponent(k)+"="+encodeURIComponent(params[k]));
+                }
+            }
+            return apiBase()+"om-api/"+path+(q.length ? "?"+q.join("&") : "");
+        }
+
+        function fetchJson(url){
+            return fetch(url, {credentials: 'same-origin'}).then(function(r){
+                if (!r.ok) {
+                    throw new Error("HTTP "+r.status);
+                }
+                return r.text();
+            }).then(function(text){
+                var json;
+                try {
+                    json = JSON.parse(text);
+                } catch (e) {
+                    throw new Error("unexpected (non JSON) response");
+                }
+                if (json && json.status === "error") {
+                    throw new Error(json.message || "server error");
+                }
+                return json;
+            });
+        }
+
+        function esc(s){
+            if (s === null || s === undefined) return "";
+            return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+        }
+
+        function $(id){ return document.getElementById(id); }
+        function showPanel(){ $('station-panel').style.display = 'block'; }
+        function setTitle(t){ $('sp-title').textContent = t; }
+        function setBody(html){ $('sp-body').innerHTML = html; }
+        function setStatus(msg, isError){
+            var el = $('sp-status');
+            el.textContent = msg || "";
+            el.className = isError ? "error" : "";
+        }
+
+        function closePanel(){
+            $('station-panel').style.display = 'none';
+            currentStation = null;
+            currentSeries = [];
+            chartState = null;
+            if (trackLayer) trackLayer.clearLayers();
+        }
+
+        function resetChart(){
+            $('sp-chart-wrap').style.display = 'none';
+            $('sp-chart-actions').innerHTML = '';
+            chartState = null;
+            if (trackLayer) trackLayer.clearLayers();
+        }
+
+        // Station(s) returned by GetFeatureInfo (GeoJSON)
+        function onStationsClicked(geo, latlng){
+            var stations = [];
+            var seen = {};
+            var features = (geo && geo.features) ? geo.features : [];
+            for (var i = 0; i < features.length; i++) {
+                var f = features[i];
+                var name = f.properties && f.properties.name ? f.properties.name : null;
+                var id = f.id !== undefined && f.id !== null ? String(f.id) : null;
+                if (!id) continue;           // OM-API needs the platform identifier
+                if (seen[id]) continue;      // one record per variable: show each station only once
+                seen[id] = true;
+                stations.push({id: id, name: name || id});
+            }
+
+            resetChart();
+
+            if (stations.length === 0) {
+                if (features.length > 0) {
+                    showPanel();
+                    setTitle("Station");
+                    setBody("");
+                    setStatus("The selected station has no platform identifier: variables are not available.", true);
+                } else {
+                    closePanel();
+                }
+                return;
+            }
+
+            if (stations.length === 1) {
+                loadStation(stations[0]);
+                return;
+            }
+
+            // more than one station under the click: let the user choose
+            showPanel();
+            setTitle(stations.length+" stations selected");
+            setStatus("");
+            var html = "<ul class='sp-stations'>";
+            for (var s = 0; s < stations.length; s++) {
+                html += "<li><a href='#' data-idx='"+s+"'>"+esc(stations[s].name)+"</a></li>";
+            }
+            html += "</ul>";
+            setBody(html);
+            var links = $('sp-body').querySelectorAll('a[data-idx]');
+            for (var l = 0; l < links.length; l++) {
+                links[l].addEventListener('click', function(ev){
+                    ev.preventDefault();
+                    loadStation(stations[parseInt(this.getAttribute('data-idx'))]);
+                });
+            }
+        }
+
+        // Variables (time series) of a station
+        function loadStation(station){
+            currentStation = station;
+            currentSeries = [];
+            dataCache = {};
+            resetChart();
+            showPanel();
+            setTitle(station.name);
+            setBody("<div class='sp-id'>"+esc(station.id)+"</div>");
+            setStatus("Loading variables...");
+
+            var url = omUrl("observations", {monitoringPoint: station.id, limit: 200});
+            fetchJson(url).then(function(resp){
+                if (currentStation !== station) return;   // another station was selected meanwhile
+                var members = resp && resp.member ? resp.member : [];
+                var series = [];
+                for (var i = 0; i < members.length; i++) {
+                    series.push(parseSeries(members[i]));
+                }
+                series.sort(function(a, b){
+                    return a.variable.localeCompare(b.variable) || statisticRank(a.statistic) - statisticRank(b.statistic);
+                });
+                currentSeries = series;
+                renderSeriesTable(station);
+            }).catch(function(err){
+                if (currentStation !== station) return;
+                console.error(err);
+                setStatus("Unable to retrieve the variables: "+err.message, true);
+            });
+        }
+
+        function parseSeries(m){
+            var result = m.result || {};
+            var dpm = result.defaultPointMetadata || {};
+            var pt = m.phenomenonTime || {};
+            var variable = (m.observedProperty && (m.observedProperty.title || m.observedProperty.href)) || m.id;
+            var statistic = (dpm.interpolationType && dpm.interpolationType.title) || "";
+            return {
+                id: m.id,
+                variable: variable,
+                statistic: statistic,
+                title: variable + (statistic ? " - "+statistic : ""),
+                uom: dpm.uom || "",
+                begin: pt.begin || null,
+                end: pt.end || null
+            };
+        }
+
+        function statisticRank(statistic){
+            var i = STATISTICS_ORDER.indexOf(statistic);
+            return i < 0 ? STATISTICS_ORDER.length : i;
+        }
+
+        function shortDate(s){
+            return s ? String(s).substring(0, 10) : "";
+        }
+
+        function renderSeriesTable(station){
+            if (currentSeries.length === 0) {
+                setStatus("No variables found for this station.");
+                return;
+            }
+            currentGroups = findGroups(currentSeries);
+            var variables = currentSeries.reduce(function(set, s){ set[s.variable] = true; return set; }, {});
+            setStatus(Object.keys(variables).length+" variable(s), "+currentSeries.length+" series");
+            var html = "<div class='sp-id'>"+esc(station.id)+"</div>";
+
+            // ensemble plots first: one per variable
+            if (currentGroups.length > 0) {
+                html += "<table class='sp-table sp-groups'><tr><th>Ensemble plot</th><th>Unit</th><th>Period</th><th></th></tr>";
+                for (var g = 0; g < currentGroups.length; g++) {
+                    var group = currentGroups[g];
+                    var names = group.members.map(function(m){ return m.short; }).join(", ");
+                    var first = group.members[0].series;
+                    var gperiod = (first.begin || first.end) ? shortDate(first.begin)+" / "+shortDate(first.end) : "-";
+                    html += "<tr>"
+                        + "<td>"+esc(group.title)+"<div class='sp-group-members'>"+esc(names)+"</div></td>"
+                        + "<td>"+esc(group.uom)+"</td>"
+                        + "<td class='sp-period'>"+esc(gperiod)+"</td>"
+                        + "<td class='sp-actions'>"
+                        +   "<button type='button' data-act='plot' data-group='"+g+"'>Plot</button> "
+                        +   "<button type='button' data-act='csv' data-group='"+g+"'>CSV</button> "
+                        +   "<button type='button' data-act='json' data-group='"+g+"'>JSON</button>"
+                        + "</td></tr>";
+                }
+                html += "</table>";
+            }
+
+            // all the series, the variable name shown once per variable
+            html += "<table class='sp-table sp-series'><tr><th>Variable</th><th>Statistic</th><th>Unit</th><th></th></tr>";
+            for (var i = 0; i < currentSeries.length; i++) {
+                var s = currentSeries[i];
+                var firstOfVariable = i === 0 || currentSeries[i-1].variable !== s.variable;
+                var span = 0;
+                if (firstOfVariable) {
+                    for (var k = i; k < currentSeries.length && currentSeries[k].variable === s.variable; k++) span++;
+                }
+                html += "<tr>"
+                    + (firstOfVariable ? "<td rowspan='"+span+"'>"+esc(s.variable)+"</td>" : "")
+                    + "<td>"+esc(s.statistic || "-")+"</td>"
+                    + "<td>"+esc(s.uom)+"</td>"
+                    + "<td class='sp-actions'>"
+                    +   "<button type='button' data-act='plot' data-idx='"+i+"'>Plot</button> "
+                    +   "<button type='button' data-act='csv' data-idx='"+i+"'>CSV</button> "
+                    +   "<button type='button' data-act='json' data-idx='"+i+"'>JSON</button>"
+                    + "</td></tr>";
+            }
+            html += "</table>";
+
+            setBody(html);
+            var buttons = $('sp-body').querySelectorAll('button[data-act][data-idx]');
+            for (var b = 0; b < buttons.length; b++) {
+                buttons[b].addEventListener('click', function(){
+                    var series = currentSeries[parseInt(this.getAttribute('data-idx'))];
+                    var act = this.getAttribute('data-act');
+                    onSeriesAction(series, act);
+                });
+            }
+            var groupButtons = $('sp-body').querySelectorAll('button[data-act][data-group]');
+            for (var gb = 0; gb < groupButtons.length; gb++) {
+                groupButtons[gb].addEventListener('click', function(){
+                    onGroupAction(currentGroups[parseInt(this.getAttribute('data-group'))], this.getAttribute('data-act'));
+                });
+            }
+        }
+
+        // Ensemble plots: one per variable with at least two of the statistics in STATISTIC_SHORT (series sorted by statistic)
+        function findGroups(series){
+            var byVariable = {};
+            var order = [];
+            for (var i = 0; i < series.length; i++) {
+                var s = series[i];
+                if (!STATISTIC_SHORT[s.statistic]) continue;
+                if (!byVariable[s.variable]) { byVariable[s.variable] = []; order.push(s.variable); }
+                byVariable[s.variable].push({series: s, statistic: s.statistic, short: STATISTIC_SHORT[s.statistic]});
+            }
+            var groups = [];
+            for (var j = 0; j < order.length; j++) {
+                var members = byVariable[order[j]];
+                if (members.length < 2) continue;
+                var uom = members[0].series.uom;
+                if (!members.every(function(m){ return m.series.uom === uom; })) continue;
+                groups.push({title: order[j], uom: uom, members: members, ensemble: true});
+            }
+            return groups;
+        }
+
+        // Time window requested: map calendar range, restricted to the series phenomenon time
+        function getRange(series){
+            var from = new Date(begin+"T00:00:00Z");
+            var to = new Date(end+"T23:59:59Z");
+            if (isNaN(from.getTime())) from = new Date("1970-01-01T00:00:00Z");
+            if (isNaN(to.getTime())) to = new Date();
+            if (series.begin) {
+                var sb = new Date(series.begin);
+                if (!isNaN(sb.getTime()) && sb > from) from = sb;
+            }
+            if (series.end) {
+                var se = new Date(series.end);
+                if (!isNaN(se.getTime()) && se < to) to = se;
+            }
+            if (to < from) { // the series does not overlap the calendar range: use the whole series
+                from = series.begin ? new Date(series.begin) : from;
+                to = series.end ? new Date(series.end) : to;
+            }
+            return {from: from, to: to};
+        }
+
+        function isoNoMillis(d){
+            return d.toISOString().substring(0, 19)+"Z";
+        }
+
+        // Data of one variable (cached)
+        function fetchSeriesData(series){
+            var range = getRange(series);
+            var key = series.id+"|"+range.from.getTime()+"|"+range.to.getTime();
+            if (dataCache[key]) {
+                return Promise.resolve(dataCache[key]);
+            }
+            var url = omUrl("observations", {
+                observationIdentifier: series.id,
+                beginPosition: isoNoMillis(range.from),
+                endPosition: isoNoMillis(range.to),
+                includeData: "true"
+            });
+            return fetchJson(url).then(function(resp){
+                var members = resp && resp.member ? resp.member : [];
+                if (members.length === 0) {
+                    throw new Error("no data returned");
+                }
+                var rows = [];
+                var points = (members[0].result && members[0].result.points) ? members[0].result.points : [];
+                for (var i = 0; i < points.length; i++) {
+                    var p = points[i];
+                    var t = p.time && p.time.instant ? p.time.instant : (typeof p.time === 'string' ? p.time : null);
+                    var ms = t ? Date.parse(t) : NaN;
+                    var v = (p.value === null || p.value === undefined) ? NaN : Number(p.value);
+                    if (isNaN(ms) || isNaN(v) || v === -9999) continue;   // -9999 is the missing value
+                    var row = {t: ms, v: v, iso: t};
+                    var shape = p.shape || p.geometry || p.location;
+                    if (shape && shape.coordinates && shape.coordinates.length >= 2) {
+                        row.lon = shape.coordinates[0];
+                        row.lat = shape.coordinates[1];
+                    }
+                    rows.push(row);
+                }
+                rows.sort(function(a, b){ return a.t - b.t; });
+                var data = {series: series, range: range, rows: rows, raw: resp};
+                dataCache[key] = data;
+                return data;
+            });
+        }
+
+        function onSeriesAction(series, act){
+            setStatus("Loading data of "+series.title+"...");
+            fetchSeriesData(series).then(function(data){
+                setStatus(data.rows.length+" value(s) for "+series.title);
+                if (act === 'plot') {
+                    plotData(data);
+                } else if (act === 'csv') {
+                    downloadCsv(data);
+                } else if (act === 'json') {
+                    downloadJson(data);
+                }
+            }).catch(function(err){
+                console.error(err);
+                setStatus("Unable to retrieve data of "+series.title+": "+err.message, true);
+            });
+        }
+
+        function onGroupAction(group, act){
+            setStatus("Loading data of "+group.title+"...");
+            Promise.all(group.members.map(function(m){ return fetchSeriesData(m.series); })).then(function(datas){
+                var parts = datas.map(function(d, i){
+                    return {label: group.members[i].short, statistic: group.members[i].statistic, data: d, rows: d.rows,
+                        color: SERIES_COLORS[i % SERIES_COLORS.length]};
+                });
+                var combined = {title: group.title, uom: group.uom, ensemble: group.ensemble, parts: parts};
+                var count = parts.reduce(function(n, p){ return n + p.rows.length; }, 0);
+                setStatus(count+" value(s) for "+group.title);
+                if (act === 'plot') {
+                    plotGroup(combined);
+                } else if (act === 'csv') {
+                    downloadGroupCsv(combined);
+                } else if (act === 'json') {
+                    downloadGroupJson(combined);
+                }
+            }).catch(function(err){
+                console.error(err);
+                setStatus("Unable to retrieve data of "+group.title+": "+err.message, true);
+            });
+        }
+
+        /* ------------------------------- downloads ------------------------------- */
+
+        function groupFileBaseName(combined){
+            var name = (currentStation ? currentStation.id : "station")+"_"+combined.title;
+            return name.replace(/[^A-Za-z0-9_.-]+/g, "_");
+        }
+
+        // One row per time step, one column per statistic (empty when the statistic has no value at that time)
+        function downloadGroupCsv(combined){
+            var times = unionTimes(combined.parts);
+            var header = ["time"].concat(combined.parts.map(function(p){ return csvField(p.label); })).concat(["unit"]);
+            var lines = [header.join(",")];
+            for (var i = 0; i < times.length; i++) {
+                var cols = [csvField(new Date(times[i]).toISOString().substring(0, 19)+"Z")];
+                for (var j = 0; j < combined.parts.length; j++) {
+                    var v = combined.parts[j].byTime[times[i]];
+                    cols.push(v === undefined ? "" : v);
+                }
+                cols.push(csvField(combined.uom));
+                lines.push(cols.join(","));
+            }
+            saveBlob(groupFileBaseName(combined)+".csv", lines.join("\n"), "text/csv;charset=utf-8");
+        }
+
+        function downloadGroupJson(combined){
+            var out = {title: combined.title, series: combined.parts.map(function(p){
+                return {variable: p.data.series.title, response: p.data.raw};
+            })};
+            saveBlob(groupFileBaseName(combined)+".json", JSON.stringify(out, null, 2), "application/json");
+        }
+
+        function fileBaseName(data){
+            var name = (currentStation ? currentStation.id : "station")+"_"+data.series.title;
+            return name.replace(/[^A-Za-z0-9_.-]+/g, "_");
+        }
+
+        function saveBlob(filename, text, mime){
+            var a = document.createElement('a');
+            var url = URL.createObjectURL(new Blob([text], {type: mime}));
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(function(){ URL.revokeObjectURL(url); a.parentNode.removeChild(a); }, 0);
+        }
+
+        function csvField(v){
+            var s = (v === null || v === undefined) ? "" : String(v);
+            return /[",\n]/.test(s) ? '"'+s.replace(/"/g, '""')+'"' : s;
+        }
+
+        function downloadCsv(data){
+            var hasLoc = data.rows.some(function(r){ return r.lon !== undefined; });
+            var header = ["time", "value", "unit"];
+            if (hasLoc) header.push("longitude", "latitude");
+            var lines = [header.join(",")];
+            for (var i = 0; i < data.rows.length; i++) {
+                var r = data.rows[i];
+                var cols = [csvField(r.iso), r.v, csvField(data.series.uom)];
+                if (hasLoc) cols.push(r.lon !== undefined ? r.lon : "", r.lat !== undefined ? r.lat : "");
+                lines.push(cols.join(","));
+            }
+            saveBlob(fileBaseName(data)+".csv", lines.join("\n"), "text/csv;charset=utf-8");
+        }
+
+        function downloadJson(data){
+            saveBlob(fileBaseName(data)+".json", JSON.stringify(data.raw, null, 2), "application/json");
+        }
+
+        /* --------------------------------- plot ---------------------------------- */
+
+        function plotData(data){
+            plotParts({
+                title: data.series.title,
+                uom: data.series.uom,
+                ensemble: false,
+                parts: [{label: data.series.title, rows: data.rows, color: SERIES_COLORS[0]}],
+                range: data.range,
+                csv: function(){ downloadCsv(data); },
+                json: function(){ downloadJson(data); }
+            });
+        }
+
+        function plotGroup(combined){
+            plotParts({
+                title: combined.title+" - ensemble",
+                uom: combined.uom,
+                ensemble: combined.ensemble,
+                parts: combined.parts,
+                range: combined.parts[0].data.range,
+                csv: function(){ downloadGroupCsv(combined); },
+                json: function(){ downloadGroupJson(combined); }
+            });
+        }
+
+        // indexes the values of each part by time, and returns the sorted union of the times of all the parts
+        function unionTimes(parts){
+            var seen = {};
+            var times = [];
+            for (var i = 0; i < parts.length; i++) {
+                var p = parts[i];
+                if (!p.byTime) {
+                    p.byTime = {};
+                    for (var j = 0; j < p.rows.length; j++) {
+                        p.byTime[p.rows[j].t] = p.rows[j].v;
+                    }
+                }
+                for (var k = 0; k < p.rows.length; k++) {
+                    var t = p.rows[k].t;
+                    if (!seen[t]) { seen[t] = true; times.push(t); }
+                }
+            }
+            times.sort(function(a, b){ return a - b; });
+            return times;
+        }
+
+        // plots one or more series (parts) sharing the same unit
+        function plotParts(plot){
+            var wrap = $('sp-chart-wrap');
+            wrap.style.display = 'block';
+            $('sp-chart-title').textContent = plot.title + (plot.uom ? " ("+plot.uom+")" : "");
+            var actions = $('sp-chart-actions');
+            actions.innerHTML = "<button type='button' id='sp-dl-csv'>Download CSV</button> <button type='button' id='sp-dl-json'>Download JSON</button>";
+            $('sp-dl-csv').addEventListener('click', plot.csv);
+            $('sp-dl-json').addEventListener('click', plot.json);
+
+            drawTrack(plot.parts[0].rows);
+
+            var times = unionTimes(plot.parts);
+
+            var legend = "";
+            if (plot.ensemble) {
+                var layout = ensembleLayout(plot.parts);
+                var entries = layout.bands.map(function(b){ return {color: b.color, label: b.label}; });
+                layout.lines.forEach(function(l){ entries.push({color: l.color, label: l.label}); });
+                legend = entries.map(function(e){
+                    return "<span class='sp-legend'><span class='sp-legend-color' style='background:"+e.color+"'></span>"+esc(e.label)+"</span>";
+                }).join(" ")+"<br/>";
+            } else if (plot.parts.length > 1) {
+                legend = plot.parts.map(function(p){
+                    return "<span class='sp-legend'><span class='sp-legend-color' style='background:"+p.color+"'></span>"+esc(p.label)+"</span>";
+                }).join(" ")+"<br/>";
+            }
+
+            if (times.length === 0) {
+                $('sp-chart-info').innerHTML = legend+esc("No values in the selected period ("+shortDate(isoNoMillis(plot.range.from))+" / "+shortDate(isoNoMillis(plot.range.to))+")");
+                var c = $('sp-chart');
+                c.getContext('2d').clearRect(0, 0, c.width, c.height);
+                chartState = null;
+                return;
+            }
+            var first = new Date(times[0]).toISOString(), last = new Date(times[times.length-1]).toISOString();
+            $('sp-chart-info').innerHTML = legend+esc(times.length+(plot.parts.length > 1 ? " time steps, " : " values, ")+shortDate(first)+" / "+shortDate(last));
+            chartState = {parts: plot.parts, times: times, uom: plot.uom, ensemble: plot.ensemble,
+                layout: plot.ensemble ? ensembleLayout(plot.parts) : null, hover: -1};
+            drawChart();
+        }
+
+        // Bands (pairs of statistics both available) and lines (the median and any statistic without its pair) of an ensemble plot
+        function ensembleLayout(parts){
+            var byStatistic = {};
+            parts.forEach(function(p){ byStatistic[p.statistic] = p; });
+            var used = {};
+            var bands = [];
+            ENSEMBLE_BANDS.forEach(function(b){
+                if (byStatistic[b.low] && byStatistic[b.high]) {
+                    bands.push({low: byStatistic[b.low], high: byStatistic[b.high], label: b.label, color: b.color});
+                    used[b.low] = used[b.high] = true;
+                }
+            });
+            var lines = [];
+            parts.forEach(function(p){
+                if (used[p.statistic]) return;
+                var isMedian = p.statistic === ENSEMBLE_LINE.statistic;
+                lines.push({part: p, label: isMedian ? ENSEMBLE_LINE.label : p.label, color: isMedian ? ENSEMBLE_LINE.color : "#d62728"});
+            });
+            return {bands: bands, lines: lines};
+        }
+
+        function drawTrack(rows){
+            if (!trackLayer) return;
+            trackLayer.clearLayers();
+            var latlngs = [];
+            var step = Math.max(1, Math.floor(rows.length / 2000));
+            for (var i = 0; i < rows.length; i += step) {
+                if (rows[i].lat !== undefined && rows[i].lon !== undefined) {
+                    latlngs.push([rows[i].lat, rows[i].lon]);
+                }
+            }
+            if (latlngs.length > 1) {
+                L.polyline(latlngs, {color: '#d62728', weight: 3, interactive: false}).addTo(trackLayer);
+            }
+        }
+
+        function niceTicks(min, max, count){
+            if (min === max) { min -= 1; max += 1; }
+            var span = max - min;
+            var step = Math.pow(10, Math.floor(Math.log10(span / count)));
+            var err = span / count / step;
+            if (err >= 5) step *= 5; else if (err >= 2) step *= 2;
+            var ticks = [];
+            var start = Math.ceil(min / step) * step;
+            for (var v = start; v <= max + step * 1e-9; v += step) {
+                ticks.push(Math.round(v / step) * step);
+            }
+            return {ticks: ticks, step: step};
+        }
+
+        function fmtNum(v, step){
+            var decimals = Math.max(0, -Math.floor(Math.log10(step)));
+            return v.toFixed(Math.min(decimals, 6));
+        }
+
+        function fmtTime(ms, spanMs){
+            var iso = new Date(ms).toISOString();
+            if (spanMs > 3*24*3600*1000) return iso.substring(0, 10);
+            return iso.substring(5, 10)+" "+iso.substring(11, 16);
+        }
+
+        function drawChart(){
+            if (!chartState) return;
+            var canvas = $('sp-chart');
+            var cssW = canvas.parentNode.clientWidth || 420;
+            var cssH = 240;
+            var dpr = window.devicePixelRatio || 1;
+            canvas.style.width = cssW+"px";
+            canvas.style.height = cssH+"px";
+            canvas.width = Math.round(cssW * dpr);
+            canvas.height = Math.round(cssH * dpr);
+            var ctx = canvas.getContext('2d');
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, cssW, cssH);
+
+            var parts = chartState.parts;
+            var times = chartState.times;
+            var padL = 52, padR = 12, padT = 10, padB = 28;
+            var w = cssW - padL - padR, h = cssH - padT - padB;
+
+            var tmin = times[0], tmax = times[times.length-1];
+            if (tmin === tmax) { tmin -= 3600000; tmax += 3600000; }
+            var vmin = Infinity, vmax = -Infinity;
+            for (var p = 0; p < parts.length; p++) {
+                for (var i = 0; i < parts[p].rows.length; i++) {
+                    var rv = parts[p].rows[i].v;
+                    if (rv < vmin) vmin = rv;
+                    if (rv > vmax) vmax = rv;
+                }
+            }
+            var yt = niceTicks(vmin, vmax, 5);
+            var ylo = Math.min(vmin, yt.ticks[0]), yhi = Math.max(vmax, yt.ticks[yt.ticks.length-1]);
+            if (ylo === yhi) { ylo -= 1; yhi += 1; }
+
+            function X(t){ return padL + (t - tmin) / (tmax - tmin) * w; }
+            function Y(v){ return padT + h - (v - ylo) / (yhi - ylo) * h; }
+
+            chartState.X = X; chartState.Y = Y; chartState.padL = padL; chartState.padR = padR;
+            chartState.w = w; chartState.cssW = cssW; chartState.cssH = cssH; chartState.padT = padT; chartState.h = h;
+
+            // grid + y axis
+            ctx.font = "11px sans-serif";
+            ctx.fillStyle = "#444";
+            ctx.strokeStyle = "#e3e3e3";
+            ctx.lineWidth = 1;
+            ctx.textAlign = "right";
+            ctx.textBaseline = "middle";
+            for (var k = 0; k < yt.ticks.length; k++) {
+                var y = Math.round(Y(yt.ticks[k])) + 0.5;
+                ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + w, y); ctx.stroke();
+                ctx.fillText(fmtNum(yt.ticks[k], yt.step), padL - 6, y);
+            }
+
+            // x axis
+            var nx = Math.max(2, Math.min(5, Math.floor(w / 90)));
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+            for (var m = 0; m <= nx; m++) {
+                var tt = tmin + (tmax - tmin) * m / nx;
+                var x = Math.round(X(tt)) + 0.5;
+                ctx.strokeStyle = "#f0f0f0";
+                ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + h); ctx.stroke();
+                ctx.fillStyle = "#444";
+                ctx.fillText(fmtTime(tt, tmax - tmin), Math.min(Math.max(x, padL + 28), padL + w - 28), padT + h + 6);
+            }
+
+            // axes frame
+            ctx.strokeStyle = "#999";
+            ctx.beginPath();
+            ctx.moveTo(padL + 0.5, padT); ctx.lineTo(padL + 0.5, padT + h + 0.5); ctx.lineTo(padL + w, padT + h + 0.5);
+            ctx.stroke();
+
+            // a line through the values of a part
+            function drawLine(rows, color, width){
+                ctx.strokeStyle = color;
+                ctx.lineWidth = width;
+                ctx.beginPath();
+                for (var j = 0; j < rows.length; j++) {
+                    var px = X(rows[j].t), py = Y(rows[j].v);
+                    if (j === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                }
+                ctx.stroke();
+                ctx.lineWidth = 1;
+            }
+
+            var lines;
+            if (chartState.ensemble) {
+                // bands: polygon along the low statistic, back along the high one (times where both have a value)
+                chartState.layout.bands.forEach(function(b){
+                    var bt = times.filter(function(t){ return b.low.byTime[t] !== undefined && b.high.byTime[t] !== undefined; });
+                    if (bt.length < 2) return;
+                    ctx.fillStyle = b.color;
+                    ctx.beginPath();
+                    bt.forEach(function(t, n){ if (n === 0) ctx.moveTo(X(t), Y(b.low.byTime[t])); else ctx.lineTo(X(t), Y(b.low.byTime[t])); });
+                    for (var n = bt.length - 1; n >= 0; n--) ctx.lineTo(X(bt[n]), Y(b.high.byTime[bt[n]]));
+                    ctx.closePath();
+                    ctx.fill();
+                });
+                lines = chartState.layout.lines.map(function(l){ return {rows: l.part.rows, color: l.color}; });
+            } else {
+                lines = parts.map(function(pt){ return {rows: pt.rows, color: pt.color}; });
+            }
+            lines.forEach(function(l){
+                drawLine(l.rows, l.color, 1.5);
+                // markers when there are few points
+                if (l.rows.length <= 150) {
+                    ctx.fillStyle = l.color;
+                    for (var q = 0; q < l.rows.length; q++) {
+                        ctx.beginPath(); ctx.arc(X(l.rows[q].t), Y(l.rows[q].v), 2.5, 0, 2 * Math.PI); ctx.fill();
+                    }
+                }
+            });
+
+            // hover: the values at the nearest time
+            if (chartState.hover >= 0) {
+                var ht = times[chartState.hover];
+                var hx = X(ht);
+                var hy = padT + h;
+                ctx.strokeStyle = "#bbb";
+                ctx.beginPath(); ctx.moveTo(Math.round(hx) + 0.5, padT); ctx.lineTo(Math.round(hx) + 0.5, padT + h); ctx.stroke();
+
+                var unit = chartState.uom ? " "+chartState.uom : "";
+                var text = [new Date(ht).toISOString().substring(0, 16).replace("T", " ")+" UTC"];
+                var dots = [];
+                if (chartState.ensemble) {
+                    chartState.layout.lines.forEach(function(l){
+                        var v = l.part.byTime[ht];
+                        text.push(l.label+": "+fmtVal(v)+unit);
+                        if (v !== undefined) dots.push({v: v, color: l.color});
+                    });
+                    // inner bands first
+                    chartState.layout.bands.slice().reverse().forEach(function(b){
+                        // "to" instead of a dash, since the values can be negative (e.g. -3.72 to -1.08)
+                        text.push(b.label+": "+fmtVal(b.low.byTime[ht])+" to "+fmtVal(b.high.byTime[ht])+unit);
+                    });
+                } else {
+                    parts.forEach(function(pt){
+                        var v = pt.byTime[ht];
+                        text.push((parts.length > 1 ? pt.label+": " : "")+fmtVal(v)+unit);
+                        if (v !== undefined) dots.push({v: v, color: pt.color});
+                    });
+                }
+                dots.forEach(function(d){
+                    var y0 = Y(d.v);
+                    if (y0 < hy) hy = y0;
+                    ctx.fillStyle = d.color;
+                    ctx.beginPath(); ctx.arc(hx, y0, 4, 0, 2 * Math.PI); ctx.fill();
+                });
+
+                // multi-line tooltip, kept inside the chart
+                ctx.font = "11px sans-serif";
+                var lineH = 14;
+                var tw = Math.max.apply(null, text.map(function(t){ return ctx.measureText(t).width; })) + 10;
+                var th = text.length * lineH + 6;
+                var bx = hx + 10 + tw < padL + w ? hx + 10 : hx - 10 - tw;
+                bx = Math.min(Math.max(bx, padL), cssW - padR - tw);
+                var by = Math.min(Math.max(hy - th / 2, padT), padT + h - th);
+                ctx.fillStyle = "rgba(255,255,255,0.95)";
+                ctx.strokeStyle = "#999";
+                ctx.fillRect(bx, by, tw, th); ctx.strokeRect(bx + 0.5, by + 0.5, tw, th);
+                ctx.fillStyle = "#000";
+                ctx.textAlign = "left"; ctx.textBaseline = "top";
+                text.forEach(function(t, n){ ctx.fillText(t, bx + 5, by + 4 + n * lineH); });
+            }
+        }
+
+        function onChartMove(ev){
+            if (!chartState || !chartState.X) return;
+            var rect = $('sp-chart').getBoundingClientRect();
+            var x = ev.clientX - rect.left;
+            var times = chartState.times;
+            // binary search of the nearest time
+            var tmin = times[0], tmax = times[times.length-1];
+            if (tmin === tmax) { tmin -= 3600000; tmax += 3600000; }
+            var t = tmin + (x - chartState.padL) / chartState.w * (tmax - tmin);
+            var lo = 0, hi = times.length - 1;
+            while (hi - lo > 1) {
+                var mid = (lo + hi) >> 1;
+                if (times[mid] < t) lo = mid; else hi = mid;
+            }
+            var idx = Math.abs(times[lo] - t) <= Math.abs(times[hi] - t) ? lo : hi;
+            if (idx !== chartState.hover) {
+                chartState.hover = idx;
+                drawChart();
+            }
+        }
+
+        function onChartLeave(){
+            if (chartState && chartState.hover !== -1) {
+                chartState.hover = -1;
+                drawChart();
+            }
+        }
+
+        window.addEventListener('load', function(){
+            var c = $('sp-chart');
+            c.addEventListener('mousemove', onChartMove);
+            c.addEventListener('mouseleave', onChartLeave);
+        });
+        window.addEventListener('resize', function(){ drawChart(); });
 
     </script>
 	<style>
@@ -166,6 +1071,16 @@
 	left: 0;
 	z-index: 2;
 	padding: 0.25rem;
+}
+
+#map-status {
+	margin-top: 0.25rem;
+	background-color: #fff8d6;
+	border: 1px solid #e0c060;
+	border-radius: 0.5rem;
+	padding: 0.25rem 0.5rem;
+	font-family: sans-serif;
+	font-size: 13px;
 }
 
 #legend {
@@ -194,6 +1109,154 @@
 .leaflet-popup-content {
 	max-height: 50vh !important;
 	overflow: auto;
+}
+
+#station-panel {
+	position: fixed;
+	left: 10px;
+	bottom: 25px;
+	width: 460px;
+	max-width: calc(100vw - 20px);
+	max-height: 75vh;
+	overflow: auto;
+	z-index: 1000;
+	background: #fff;
+	border-radius: 0.5rem;
+	box-shadow: 0 1px 8px rgba(0, 0, 0, 0.4);
+	padding: 0.5rem 0.75rem 0.75rem 0.75rem;
+	font-family: sans-serif;
+	font-size: 13px;
+	cursor: default;
+}
+
+#sp-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+#sp-title {
+	font-weight: bold;
+	font-size: 15px;
+}
+
+#sp-close {
+	border: none;
+	background: none;
+	font-size: 22px;
+	line-height: 1;
+	cursor: pointer;
+	color: #555;
+}
+
+.sp-id {
+	color: #777;
+	font-size: 11px;
+	margin: 2px 0 6px 0;
+	word-break: break-all;
+}
+
+#sp-status {
+	margin: 6px 0;
+	color: #555;
+	font-size: 12px;
+}
+
+#sp-status.error {
+	color: #b00020;
+}
+
+.sp-table {
+	border-collapse: collapse;
+	width: 100%;
+}
+
+.sp-table th, .sp-table td {
+	border: 1px solid #ddd;
+	padding: 3px 5px;
+	text-align: left;
+	vertical-align: middle;
+}
+
+.sp-table th {
+	background: #eee;
+}
+
+.sp-period {
+	white-space: nowrap;
+	font-size: 11px;
+}
+
+.sp-actions {
+	white-space: nowrap;
+}
+
+#station-panel button {
+	cursor: pointer;
+	border: 1px solid #aaa;
+	border-radius: 3px;
+	background: #f7f7f7;
+	padding: 1px 6px;
+	font-size: 12px;
+}
+
+#station-panel button:hover {
+	background: #e8e8e8;
+}
+
+#sp-close:hover {
+	background: none !important;
+	color: #000;
+}
+
+.sp-stations {
+	margin: 4px 0;
+	padding-left: 18px;
+}
+
+#sp-chart-wrap {
+	margin-top: 10px;
+	border-top: 1px solid #ddd;
+	padding-top: 6px;
+}
+
+#sp-chart-title {
+	font-weight: bold;
+	margin-bottom: 4px;
+}
+
+#sp-chart {
+	display: block;
+	width: 100%;
+}
+
+.sp-groups {
+	margin-top: 8px;
+}
+
+.sp-group-members {
+	color: #777;
+	font-size: 11px;
+}
+
+.sp-legend {
+	white-space: nowrap;
+	margin-right: 8px;
+}
+
+.sp-legend-color {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	margin-right: 4px;
+	vertical-align: middle;
+	border-radius: 2px;
+}
+
+#sp-chart-info {
+	color: #666;
+	font-size: 11px;
+	margin: 4px 0;
 }
 </style>
 </body>

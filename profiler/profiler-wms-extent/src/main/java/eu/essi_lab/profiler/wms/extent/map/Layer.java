@@ -325,9 +325,13 @@ public class Layer {
 			}
 
 			FeatureLayer layerPoints = new FeatureLayer(targetPoints, createDefaultStylePoints(targetPoints));
-			mapContent.addLayer(layerPoints);
+			if (targetPoints.getSchema() != null) {
+			    mapContent.addLayer(layerPoints);
+			}
 			FeatureLayer layerLines = new FeatureLayer(targetLines, createDefaultStyleLines(targetLines));
-			mapContent.addLayer(layerLines);
+			if (targetLines.getSchema() != null) {
+			    mapContent.addLayer(layerLines);
+			}
 			BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
 			Graphics2D graphics = image.createGraphics();
 			graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);

@@ -23,25 +23,24 @@ package eu.essi_lab.accessor.trigger;
 
 import java.io.InputStream;
 import java.time.LocalDateTime;
-import java.util.Arrays;
-import java.util.List;
 
 import org.json.JSONObject;
 import org.junit.Test;
 
 import eu.essi_lab.iso.datamodel.classes.GeographicBoundingBox;
+import eu.essi_lab.iso.datamodel.classes.MIPlatform;
 import eu.essi_lab.iso.datamodel.classes.TemporalExtent;
 import eu.essi_lab.lib.utils.IOStreamUtils;
 import eu.essi_lab.model.GSSource;
 import eu.essi_lab.model.resource.CoreMetadata;
 import eu.essi_lab.model.resource.Dataset;
+import eu.essi_lab.model.resource.InterpolationType;
 import eu.essi_lab.model.resource.OriginalMetadata;
 import junit.framework.TestCase;
 
 /**
  * Verifies that {@link AggregatedTRIGGERMapper} maps real <code>*_daily</code> API payloads using the actual
- * JSON field names (e.g. <code>pm1_mean</code>, <code>heartrate_mean</code>) rather than the enum constant
- * names, and that records with a missing/null value for the requested variable are not mapped.
+ * JSON field names, one timeseries per user × mean variable, and a single representative GPS point.
  */
 public class AggregatedTRIGGERMapperTest {
 
@@ -57,11 +56,9 @@ public class AggregatedTRIGGERMapperTest {
 	return object;
     }
 
-    private List<TRIGGERTimePosition> positions() {
+    private TRIGGERTimePosition position(String date, double lon, double lat) {
 
-	return Arrays.asList(//
-		new TRIGGERTimePosition(11.35, 44.49, LocalDateTime.of(2025, 10, 16, 0, 0, 0)), //
-		new TRIGGERTimePosition(11.36, 44.50, LocalDateTime.of(2025, 10, 17, 0, 0, 0)));
+	return new TRIGGERTimePosition(lon, lat, LocalDateTime.parse(date + "T00:00:00"));
     }
 
     @Test
@@ -69,11 +66,16 @@ public class AggregatedTRIGGERMapperTest {
 
 	JSONObject object = readFixture("aggregatedTriggerMyairDaily.json");
 
+	LocalDateTime begin = LocalDateTime.of(2025, 10, 1, 0, 0);
+	LocalDateTime end = LocalDateTime.of(2025, 10, 17, 0, 0);
+
 	OriginalMetadata originalMD = AggregatedTRIGGERMapper.create(//
 		object, //
 		AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES.PM1MEAN.name(), //
 		"myair_daily?", //
-		positions());
+		position("2025-10-17", 11.35, 44.49), //
+		begin, //
+		end);
 
 	Dataset dataset = (Dataset) mapper.execMapping(originalMD, new GSSource());
 
@@ -81,14 +83,26 @@ public class AggregatedTRIGGERMapperTest {
 
 	TestCase.assertNotNull(core.getTitle());
 	TestCase.assertTrue(core.getTitle().contains("124"));
+	TestCase.assertFalse(core.getTitle().contains("2025-10-17"));
 
 	GeographicBoundingBox bbox = core.getBoundingBox();
 	TestCase.assertNotNull(bbox);
-	TestCase.assertEquals(44.50, bbox.getNorth());
+	TestCase.assertEquals(44.49, bbox.getNorth());
 	TestCase.assertEquals(44.49, bbox.getSouth());
+	TestCase.assertEquals(11.35, bbox.getWest());
+	TestCase.assertEquals(11.35, bbox.getEast());
+
+	// station model: a time series at a fixed point, no trajectory (no bounding polygon)
+	TestCase.assertFalse(core.getMIMetadata().getDataIdentification().getBoundingPolygons().hasNext());
+	TestCase.assertEquals(InterpolationType.AVERAGE, dataset.getExtensionHandler().getTimeInterpolation().get());
 
 	TemporalExtent extent = core.getMIMetadata().getDataIdentification().getTemporalExtent();
 	TestCase.assertNotNull(extent);
+	TestCase.assertTrue(extent.getBeginPosition().startsWith("2025-10-01"));
+	TestCase.assertTrue(extent.getEndPosition().startsWith("2025-10-17"));
+
+	MIPlatform platform = core.getMIMetadata().getMIPlatform();
+	TestCase.assertEquals("trigger-unibo:124", platform.getMDIdentifierCode());
 
 	String linkage = core.getMIMetadata().getDistribution().getDistributionOnline().getLinkage();
 	TestCase.assertEquals(AggregatedTRIGGERConnector.BASE_URL + "myair_daily?where=userId=124", linkage);
@@ -103,7 +117,9 @@ public class AggregatedTRIGGERMapperTest {
 		object, //
 		AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES.BPHIGHMEAN.name(), //
 		"smartwatchlow_daily?", //
-		positions());
+		position("2026-01-09", 11.35, 44.49), //
+		LocalDateTime.of(2026, 1, 1, 0, 0), //
+		LocalDateTime.of(2026, 1, 9, 0, 0));
 
 	Dataset dataset = (Dataset) mapper.execMapping(originalMD, new GSSource());
 
@@ -125,7 +141,9 @@ public class AggregatedTRIGGERMapperTest {
 		object, //
 		AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES.HEARTRATEMEAN.name(), //
 		"smartwatchhigh_daily?", //
-		positions());
+		position("2026-01-09", 11.35, 44.49), //
+		LocalDateTime.of(2026, 1, 9, 0, 0), //
+		LocalDateTime.of(2026, 1, 9, 0, 0));
 
 	Dataset dataset = (Dataset) mapper.execMapping(originalMD, new GSSource());
 
@@ -136,8 +154,7 @@ public class AggregatedTRIGGERMapperTest {
     }
 
     /**
-     * <code>oxygens_mean/_min/_max</code> are <code>null</code> in the fixture (no oxygen readings that day):
-     * the mapper must skip building core metadata for that variable instead of mapping a null value.
+     * <code>oxygens_mean</code> is <code>null</code> in the fixture: mapping must be skipped.
      */
     @Test
     public void testNullVariableIsSkipped() throws Exception {
@@ -148,12 +165,22 @@ public class AggregatedTRIGGERMapperTest {
 		object, //
 		AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES.OXYGENSMEAN.name(), //
 		"smartwatchhigh_daily?", //
-		positions());
+		position("2026-01-09", 11.35, 44.49), //
+		LocalDateTime.of(2026, 1, 9, 0, 0), //
+		LocalDateTime.of(2026, 1, 9, 0, 0));
 
 	Dataset dataset = (Dataset) mapper.execMapping(originalMD, new GSSource());
 
 	CoreMetadata core = dataset.getHarmonizedMetadata().getCoreMetadata();
 
 	TestCase.assertNull(core.getTitle());
+    }
+
+    @Test
+    public void testIsMeanFilter() {
+
+	TestCase.assertTrue(AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES.PM1MEAN.isMean());
+	TestCase.assertFalse(AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES.PM1MIN.isMean());
+	TestCase.assertFalse(AggregatedTRIGGERConnector.AGGREGATED_TRIGGER_VARIABLES.PM1MAX.isMean());
     }
 }

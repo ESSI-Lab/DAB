@@ -1091,7 +1091,9 @@ public class OMHandler extends StreamingRequestHandler {
 			List<Double> coords = new ArrayList<>();
 			coords.add(lon);
 			coords.add(lat);
-			if (viewId == null || !(viewId.equals("i-change") || viewId.equals("trigger"))) {
+			// the altitude is optional (e.g. aggregated TRIGGER data has none): a NaN can't be written in a JSON array
+			if ((viewId == null || !(viewId.equals("i-change") || viewId.equals("trigger"))) && !Double.isNaN(alt)
+				&& !Double.isInfinite(alt)) {
 			    coords.add(alt);
 			}
 			JSONObject point = observation.getPointAndLocation(new Date(time), bigDecValue, coords);
