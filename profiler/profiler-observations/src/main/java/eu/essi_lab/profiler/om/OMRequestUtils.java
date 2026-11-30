@@ -25,6 +25,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import eu.essi_lab.messages.SearchAfter;
@@ -100,5 +101,29 @@ public final class OMRequestUtils {
 	}
 	String lower = requestURL.toLowerCase();
 	return lower.contains("includedata=false") || lower.contains("includevalues=false");
+    }
+
+    /**
+     * Returns the public base URL of the given bucket, used to build the download links.<br>
+     * If an S3 endpoint is given (non-AWS S3 services, e.g. MinIO) the path-style URL
+     * <code>endpoint/bucket</code> is returned, otherwise the AWS virtual-hosted style URL
+     *
+     * @param endpoint
+     * @param bucket
+     * @return
+     */
+    public static String buildPublicURL(Optional<String> endpoint, String bucket) {
+
+	if (endpoint.isPresent() && !endpoint.get().isBlank()) {
+
+	    String base = endpoint.get().trim();
+	    while (base.endsWith("/")) {
+		base = base.substring(0, base.length() - 1);
+	    }
+
+	    return base + "/" + bucket;
+	}
+
+	return "https://" + bucket + ".s3.us-east-1.amazonaws.com";
     }
 }

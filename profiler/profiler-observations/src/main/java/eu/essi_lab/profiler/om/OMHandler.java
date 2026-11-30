@@ -432,7 +432,7 @@ public class OMHandler extends StreamingRequestHandler {
 			Scheduler scheduler = SchedulerFactory.getScheduler(schedulerSetting);
 			OMSchedulerSetting setting = new OMSchedulerSetting();
 			setting.setBucket(bucket);
-			setting.setPublicURL("https://" + bucket + ".s3.us-east-1.amazonaws.com");
+			setting.setPublicURL(getPublicURL(bucket));
 			setting.setRequestURL(requestURL.toString());
 			setting.setOperationId(operationId);
 			setting.setEmail(email);
@@ -855,6 +855,18 @@ public class OMHandler extends StreamingRequestHandler {
 
 	writer.flush();
 
+    }
+
+    /**
+     * Returns the public base URL of the given bucket, used to build the download links,
+     * according to the S3 endpoint of the download setting (see {@link OMRequestUtils#buildPublicURL(Optional, String)})
+     *
+     * @param bucket
+     * @return
+     */
+    public static String getPublicURL(String bucket) {
+
+	return OMRequestUtils.buildPublicURL(ConfigurationWrapper.getDownloadSetting().getS3StorageSetting().getEndpoint(), bucket);
     }
 
     /**
@@ -1281,7 +1293,7 @@ public class OMHandler extends StreamingRequestHandler {
 	if (s3wrapper != null && bucket != null) {
 	    String fname = asynchDownloadName + ".zip";
 	    s3wrapper.uploadFile(result.getPartFile().getAbsolutePath(), bucket, "data-downloads/" + fname, "application/zip");
-	    String publicURL = "https://" + bucket + ".s3.us-east-1.amazonaws.com";
+	    String publicURL = getPublicURL(bucket);
 	    String locator = publicURL + "/data-downloads/" + fname;
 	    msg.put("status", "Completed");
 	    msg.put("locators", new JSONArray(Collections.singletonList(locator)));
