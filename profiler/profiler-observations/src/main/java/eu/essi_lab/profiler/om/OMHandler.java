@@ -864,10 +864,13 @@ public class OMHandler extends StreamingRequestHandler {
 
 	String accessKey = ConfigurationWrapper.getDownloadSetting().getS3StorageSetting().getAccessKey().get();
 	String secretKey = ConfigurationWrapper.getDownloadSetting().getS3StorageSetting().getSecretKey().get();
+	Optional<String> endpoint = ConfigurationWrapper.getDownloadSetting().getS3StorageSetting().getEndpoint();
 
 	S3TransferWrapper s3wrapper = new S3TransferWrapper();
 	s3wrapper.setAccessKey(accessKey);
 	s3wrapper.setSecretKey(secretKey);
+	// required for non-AWS S3 services (e.g. MinIO)
+	endpoint.ifPresent(s3wrapper::setEndpoint);
 	s3wrapper.initialize();
 	s3wrapper.setACLPublicRead(true);
 

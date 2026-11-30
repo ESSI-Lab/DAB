@@ -87,6 +87,8 @@ public class DownloadsHandler extends StreamingRequestHandler {
 	    s3wrapper = new S3TransferWrapper();
 	    s3wrapper.setAccessKey(accessKey);
 	    s3wrapper.setSecretKey(secretKey);
+	    // required for non-AWS S3 services (e.g. MinIO)
+	    getDownloadSetting().getS3StorageSetting().getEndpoint().ifPresent(s3wrapper::setEndpoint);
 	    s3wrapper.initialize();
 
 	}
