@@ -877,7 +877,7 @@ public class DataCacheAugmenter extends ResourceAugmenter<DataCacheAugmenterSett
 	String observedProperty = null;
 	Optional<String> observedPropertyURI = resource.getExtensionHandler().getObservedPropertyURI();
 	if (observedPropertyURI.isPresent()) {
-	    WHOSOntology ontology = new WHOSOntology();
+	    WHOSOntology ontology = ConfigurationWrapper.getWHOSOntology();
 	    SKOSConcept concept = ontology.getConcept(observedPropertyURI.get());
 	    if (concept != null) {
 		HashSet<String> closeMatches = concept.getCloseMatches();

@@ -333,7 +333,7 @@ public class ObservationMapper {
 	if (parser.getAttributeURI() != null && !parser.getAttributeURI().isEmpty()) {
 	    HydroOntology ontology;
 	    if (!view.get().getCreator().equals("his_central")) {
-		ontology = new WHOSOntology();
+		ontology = ConfigurationWrapper.getWHOSOntology();
 	    } else {
 		ontology = ConfigurationWrapper.getHISCentralOntology();
 	    }

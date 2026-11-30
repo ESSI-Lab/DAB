@@ -21,10 +21,27 @@ package eu.essi_lab.lib.net.utils.whos;
  * #L%
  */
 
-public class WHOSOntology extends HydroOntology{
+/**
+ * The WHOS hydro ontology. The concept namespace ({@link #WHOS_BASE_URI}) is fixed, since concept URIs are persisted in
+ * the harvested metadata; the SPARQL endpoint is provided by the caller, and in the DAB it is read from the
+ * configuration (ontology setting with id {@link #WHOS_ONTOLOGY_ID}).
+ */
+public class WHOSOntology extends HydroOntology {
+
+    /**
+     * Concept namespace. Not to be used as SPARQL endpoint
+     */
     public static final String WHOS_BASE_URI = "http://hydro.geodab.eu/hydro-ontology";
 
-    public WHOSOntology() {
-	super(WHOS_BASE_URI, WHOS_BASE_URI + "/sparql");
+    /**
+     * Id of the ontology setting holding the WHOS SPARQL endpoint
+     */
+    public static final String WHOS_ONTOLOGY_ID = "whos";
+
+    /**
+     * @param sparqlEndpoint the WHOS SPARQL endpoint
+     */
+    public WHOSOntology(String sparqlEndpoint) {
+	super(WHOS_BASE_URI, sparqlEndpoint);
     }
 }

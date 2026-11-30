@@ -1105,7 +1105,7 @@ public class JS_API_ResultSetMapper extends DiscoveryResultSetMapper<String> {
 	    }
 	}
 
-	return new WHOSOntology();
+	return ConfigurationWrapper.getWHOSOntology();
     }
 
     private void putStringSetAsJsonArray(JSONObject report, String jsonKey, TreeSet<String> sorted) {

@@ -21,6 +21,7 @@ package eu.essi_lab.profiler.wof.discovery.variables;
  * #L%
  */
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.math.BigDecimal;
 import java.util.AbstractMap.SimpleEntry;
 import java.util.HashSet;
@@ -117,7 +118,7 @@ public class GetVariablesResultSetMapper extends DiscoveryResultSetMapper<Variab
 	    if (WOFQueryUtils.isSemanticHarmonizationEnabled(message.getWebRequest()) && optionalAttributeURI.isPresent()) {
 		String uri = optionalAttributeURI.get();
 		if (uri != null) {
-		    HydroOntology ontology = new WHOSOntology();
+		    HydroOntology ontology = ConfigurationWrapper.getWHOSOntology();
 		    SKOSConcept concept = ontology.getConcept(uri);
 		    if (concept != null) {
 			varName = concept.getPreferredLabel("en");

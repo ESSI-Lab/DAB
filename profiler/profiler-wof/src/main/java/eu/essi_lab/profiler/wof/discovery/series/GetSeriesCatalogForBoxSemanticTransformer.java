@@ -41,7 +41,7 @@ public class GetSeriesCatalogForBoxSemanticTransformer extends GetSeriesCatalogF
 	if (viewCreator != null && viewCreator.toLowerCase().contains("central")) {
 	    ontology = ConfigurationWrapper.getHISCentralOntology();
 	} else {
-	    ontology = new WHOSOntology();
+	    ontology = ConfigurationWrapper.getWHOSOntology();
 	}
 	List<SKOSConcept> concepts = ontology.findConcepts(simpleValueBond.getPropertyValue(), true, true);
 	for (SKOSConcept concept : concepts) {

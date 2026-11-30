@@ -21,6 +21,7 @@ package eu.essi_lab.gssrv.conf.task.collection;
  * #L%
  */
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import eu.essi_lab.lib.net.utils.whos.*;
 import eu.essi_lab.cfga.gs.setting.WIS2Setting.RecordGranularity;
 import eu.essi_lab.lib.whos.*;
@@ -77,7 +78,7 @@ class ParameterCollectionCreator extends SourceCollectionCreator {
      * @return the english preferred label of the parameter concept or, if not found in the ontology, the parameter URI
      */
     private String getParameterLabel(String parameterURI) {
-	SKOSConcept concept = new WHOSOntology().getConcept(parameterURI);
+	SKOSConcept concept = ConfigurationWrapper.getWHOSOntology().getConcept(parameterURI);
 	if (concept != null) {
 	    String label = concept.getPreferredLabel("en");
 	    if (label != null && !label.isBlank()) {

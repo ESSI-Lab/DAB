@@ -21,6 +21,7 @@ package eu.essi_lab.profiler.timeseries;
  * #L%
  */
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -294,7 +295,7 @@ public class TimeseriesMapper {
 
 	SKOSConcept ontologyConcept = null;
 	if (attributeURI != null && !attributeURI.isEmpty()) {
-	    HydroOntology ontology = new WHOSOntology();
+	    HydroOntology ontology = ConfigurationWrapper.getWHOSOntology();
 	    ontologyConcept = ontology.getConcept(attributeURI);
 	}
 	if (ontologyConcept != null) {

@@ -124,7 +124,7 @@ public abstract class WMLDataDownloader extends DataDownloader {
 		if (uri.startsWith(HISCentralOntology.HIS_CENTRAL_BASE_URI)) {
 		    ontology = ConfigurationWrapper.getHISCentralOntology();
 		}else{
-		    ontology =new WHOSOntology();
+		    ontology =ConfigurationWrapper.getWHOSOntology();
 		}
 		SKOSConcept concept = ontology.getConcept(uri);
 		if (concept != null) {

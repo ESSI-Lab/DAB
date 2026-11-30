@@ -679,7 +679,7 @@ public class WISUtils {
 	    List<Concept> concepts = new ArrayList<Concept>();
 	    List<String> values = new ArrayList<String>();
 	    boolean uris = false;
-	    WHOSOntology ontology = new WHOSOntology();
+	    WHOSOntology ontology = ConfigurationWrapper.getWHOSOntology();
 	    for (CharacterStringPropertyType keyType : keys) {
 		Object keyValue = keyType.getCharacterString().getValue();
 		if (keyValue instanceof AnchorType) {
@@ -947,7 +947,7 @@ public class WISUtils {
 	    query += "&observedPropertyUri=" + URLEncoder.encode(uri, StandardCharsets.UTF_8);
 
 	    String propertyLabel = uri;
-	    SKOSConcept concept = new WHOSOntology().getConcept(uri);
+	    SKOSConcept concept = ConfigurationWrapper.getWHOSOntology().getConcept(uri);
 	    if (concept != null) {
 		String preferred = concept.getPreferredLabel("en");
 		if (preferred != null && !preferred.isBlank()) {

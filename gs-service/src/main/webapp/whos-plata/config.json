@@ -35,7 +35,7 @@
     "semanticSearchValue":1,
 	"semanticRelations" : "skos:narrower,skos:closeMatch",
 	"withObservedPropertiesURIs" : "true", 
-	"ontologyIds": "hydro",
+	"ontologyIds": "whos",
 	"ontology": "whos",
 	"ontologyBrowserUrl": "https://hydro.geodab.eu/ontology-browser/hydro-ontology.html?http://hydro.geodab.eu/hydro-ontology/concept/1",
 	"ontologyTreeUrl": "https://whos.geodab.eu/gs-service/sparql-navigator/whos",

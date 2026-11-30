@@ -21,6 +21,7 @@ package eu.essi_lab.profiler.oaipmh.profile.mapper.wigos;
  * #L%
  */
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.io.InputStream;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -467,7 +468,7 @@ public class WIGOS_MAPPER extends DiscoveryResultSetMapper<Element> {
 	    MIMetadata iso = resource.getHarmonizedMetadata().getCoreMetadata().getMIMetadata();
 	    ExtensionHandler extensionHandler = resource.getExtensionHandler();
 
-	    HydroOntology ontology = new WHOSOntology();
+	    HydroOntology ontology = ConfigurationWrapper.getWHOSOntology();
 
 	    WIGOSMetadata record = new WIGOSMetadata();
 
@@ -902,7 +903,7 @@ public class WIGOS_MAPPER extends DiscoveryResultSetMapper<Element> {
 
 	try {
 
-	    HydroOntology ontology = new WHOSOntology();
+	    HydroOntology ontology = ConfigurationWrapper.getWHOSOntology();
 
 	    String minDate = null;
 	    String maxDate = null;

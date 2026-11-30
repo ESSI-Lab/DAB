@@ -18,7 +18,7 @@ public class HydroOntologyExternalTestIT {
 	String dischargeURI = "http://hydro.geodab.eu/hydro-ontology/concept/76";
 	String dischargeStreamURI = "http://hydro.geodab.eu/hydro-ontology/concept/78";
 
-	HydroOntology ontology = new WHOSOntology();
+	HydroOntology ontology = new WHOSOntology("http://hydro.geodab.eu/hydro-ontology/sparql");
 
 	@Test
 	public void testFindAccentedConcepts() {

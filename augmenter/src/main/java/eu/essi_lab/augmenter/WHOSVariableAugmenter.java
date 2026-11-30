@@ -21,6 +21,7 @@ package eu.essi_lab.augmenter;
  * #L%
  */
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.util.List;
 import java.util.Optional;
 
@@ -107,7 +108,7 @@ public class WHOSVariableAugmenter extends ResourceAugmenter<AugmenterSetting> {
     }
 
     public List<SKOSConcept> getConcepts(String variable) {
-	HydroOntology ontology = new WHOSOntology();
+	HydroOntology ontology = ConfigurationWrapper.getWHOSOntology();
 	List<SKOSConcept> ret = ontology.findConcepts(variable);
 	if (ret.isEmpty()) {
 	    // these translations should be added to the ontology in the future

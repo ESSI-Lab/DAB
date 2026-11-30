@@ -190,7 +190,7 @@ public class OMTransformer extends DiscoveryRequestTransformer {
 	    if (ontology != null) {
 		switch (ontology.toLowerCase()) {
 		case "whos":
-		    ho = new WHOSOntology();
+		    ho = ConfigurationWrapper.getWHOSOntology();
 		    break;
 		case "his-central":
 		    ho = ConfigurationWrapper.getHISCentralOntology();

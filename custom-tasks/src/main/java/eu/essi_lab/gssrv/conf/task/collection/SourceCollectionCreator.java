@@ -423,7 +423,7 @@ class SourceCollectionCreator {
 	Keywords whosKeywords = null;
 
 	Keywords wmoKeywords = null;
-	WHOSOntology ontology = new WHOSOntology();
+	WHOSOntology ontology = ConfigurationWrapper.getWHOSOntology();
 	miMetadata.getDataIdentification().addKeyword("DAB");
 
 	// sorted, so that keywords and abstract (and the integrity checksum of the WIS2 notification) are stable among runs

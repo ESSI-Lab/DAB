@@ -341,7 +341,7 @@ public class BNHSStationHandler implements WebRequestHandler, WebRequestValidato
 			if (hisCentral){
 			    ontology=ConfigurationWrapper.getHISCentralOntology();
 			}else{
-			    ontology = new WHOSOntology();
+			    ontology = ConfigurationWrapper.getWHOSOntology();
 			}
 			SKOSConcept concept = ontology.getConcept(uri);
 			if (concept != null) {

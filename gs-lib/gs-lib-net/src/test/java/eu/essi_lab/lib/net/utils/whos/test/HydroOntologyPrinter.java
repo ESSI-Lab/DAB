@@ -15,7 +15,7 @@ public class HydroOntologyPrinter {
     public HydroOntologyPrinter() throws Exception {
 	BufferedWriter writer = new BufferedWriter(new FileWriter("/tmp/hydro-ontology.csv"));
 	writer.write("Concept URI" + "\t" + "Preferred English label" + "\t" + "Synonym" + "\t" + "Close match concept URIs\n");
-	HydroOntology ontology = new WHOSOntology();
+	HydroOntology ontology = new WHOSOntology("http://hydro.geodab.eu/hydro-ontology/sparql");
 	List<SKOSConcept> concepts = ontology.findConcepts("http://hydro.geodab.eu/hydro-ontology/concept/1", true, true);	
 	for (SKOSConcept concept : concepts) {
 	    HashSet<SimpleEntry<String, String>> labels = concept.getAlternateLabels();

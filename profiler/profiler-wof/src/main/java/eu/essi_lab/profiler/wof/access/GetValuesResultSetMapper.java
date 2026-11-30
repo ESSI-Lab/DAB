@@ -21,6 +21,7 @@ package eu.essi_lab.profiler.wof.access;
  * #L%
  */
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.FileInputStream;
@@ -233,7 +234,7 @@ public class GetValuesResultSetMapper extends DefaultAccessResultSetMapper {
 			if (optionalAttributeURI.isPresent()) {
 			    String uri = optionalAttributeURI.get();
 			    if (uri != null) {
-				HydroOntology ontology = new WHOSOntology();
+				HydroOntology ontology = ConfigurationWrapper.getWHOSOntology();
 				SKOSConcept concept = ontology.getConcept(uri);
 				if (concept != null) {
 				    variableName = concept.getPreferredLabel("en");

@@ -44,6 +44,7 @@ import eu.essi_lab.cfga.setting.scheduling.*;
 import eu.essi_lab.configuration.*;
 import eu.essi_lab.lib.net.s3.*;
 import eu.essi_lab.lib.net.utils.whos.HISCentralOntology;
+import eu.essi_lab.lib.net.utils.whos.WHOSOntology;
 import eu.essi_lab.lib.utils.*;
 import eu.essi_lab.messages.*;
 import eu.essi_lab.messages.bond.*;
@@ -286,6 +287,24 @@ public class ConfigurationWrapper {
 	}
 
 	return new HISCentralOntology(endpoint.orElse(null));
+    }
+
+    /**
+     * @return the WHOS ontology, queried at the endpoint of the ontology setting with id
+     *         {@link WHOSOntology#WHOS_ONTOLOGY_ID}. If such setting is missing, the returned ontology has no endpoint
+     *         and its queries return no concepts
+     */
+    public static WHOSOntology getWHOSOntology() {
+
+	Optional<String> endpoint = getOntologyEndpoint(WHOSOntology.WHOS_ONTOLOGY_ID);
+
+	if (endpoint.isEmpty()) {
+
+	    GSLoggerFactory.getLogger(ConfigurationWrapper.class).error("WHOS ontology endpoint not configured (missing ontology setting with id '{}')",
+		    WHOSOntology.WHOS_ONTOLOGY_ID);
+	}
+
+	return new WHOSOntology(endpoint.orElse(null));
     }
 
     /**

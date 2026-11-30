@@ -21,6 +21,7 @@ package eu.essi_lab.access.wml;
  * #L%
  */
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.util.AbstractMap.SimpleEntry;
 import java.util.Date;
 import java.util.HashSet;
@@ -130,7 +131,7 @@ public abstract class WML2DataDownloader extends DataDownloader {
 		property.setHref(attributeURI.get());
 		String uri = attributeURI.get();
 		if (uri != null) {
-		    HydroOntology ontology = new WHOSOntology();
+		    HydroOntology ontology = ConfigurationWrapper.getWHOSOntology();
 		    SKOSConcept concept = ontology.getConcept(uri);
 		    if (concept != null) {
 			label = concept.getPreferredLabel("en");
