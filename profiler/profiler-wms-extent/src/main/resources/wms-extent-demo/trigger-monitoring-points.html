@@ -21,6 +21,7 @@
 	<div id="overlay">
 		<h1>TRIGGER features</h1>
 		<div id="legend"></div>
+		<div id="map-status" style="display: none;">Preparing the map points...</div>
 	</div>
 	<div id="map"></div>
 
@@ -65,7 +66,55 @@
             crs: L.CRS.CRS84,
             transparent: true
         }).addTo(map);
-        
+        waitForLayer();
+	}
+
+	var WMS_LAYER = 'trigger-monitoring-points';
+	var layerCheck = null;
+
+	/*
+	 * After a deploy the server prepares the point layer in background and meanwhile returns grey "loading..." tiles, which
+	 * Leaflet would keep until the page is reloaded. A small probe tile over the ocean (no points there) is requested until
+	 * it is no longer grey, then the tiles are requested again (the timestamp parameter bypasses the browser cache).
+	 */
+	function waitForLayer(){
+	    if (layerCheck) clearTimeout(layerCheck);
+	    var attempts = 0;
+	    var sw = L.CRS.EPSG3857.project(L.latLng(-40, -40)), ne = L.CRS.EPSG3857.project(L.latLng(-39, -39));
+	    function probe(){
+	        var url = apiBase()+"wms-extent?service=WMS&request=GetMap&version=1.1.1&layers="+WMS_LAYER
+	            +"&styles=&format=image%2Fpng&transparent=true&srs=EPSG%3A3857&bbox="+[sw.x, sw.y, ne.x, ne.y].join(",")
+	            +"&width=8&height=8&TIME="+begin+"/"+end+"&_ts="+Date.now();
+	        fetch(url, {credentials: 'same-origin', cache: 'no-store'}).then(function(r){
+	            return r.blob();
+	        }).then(createImageBitmap).then(function(img){
+	            var c = document.createElement('canvas');
+	            c.width = c.height = 8;
+	            var ctx = c.getContext('2d');
+	            ctx.drawImage(img, 0, 0);
+	            var px = ctx.getImageData(0, 0, 1, 1).data;
+	            // the "loading..." tile is filled with opaque light grey (192, 192, 192)
+	            var loading = px[3] === 255 && px[0] === 192 && px[1] === 192 && px[2] === 192;
+	            if (loading && ++attempts < 90) {
+	                setMapStatus(true);
+	                layerCheck = setTimeout(probe, 2000);
+	                return;
+	            }
+	            setMapStatus(false);
+	            if (attempts > 0) {
+	                wms.setParams({_ts: Date.now()});
+	            }
+	        }).catch(function(err){
+	            setMapStatus(false);
+	            console.warn("Unable to check the map layer: "+err.message);
+	        });
+	    }
+	    probe();
+	}
+
+	function setMapStatus(loading){
+	    var el = document.getElementById('map-status');
+	    if (el) el.style.display = loading ? 'block' : 'none';
 	}
 	
     function getParameterByName(name, url = window.location.href) {
@@ -109,6 +158,7 @@
                 crs: L.CRS.CRS84,
                 transparent: true
             }).addTo(map);
+            waitForLayer();
             
             L.control.calendar({
             	id: 1,
@@ -1021,6 +1071,16 @@
 	left: 0;
 	z-index: 2;
 	padding: 0.25rem;
+}
+
+#map-status {
+	margin-top: 0.25rem;
+	background-color: #fff8d6;
+	border: 1px solid #e0c060;
+	border-radius: 0.5rem;
+	padding: 0.25rem 0.5rem;
+	font-family: sans-serif;
+	font-size: 13px;
 }
 
 #legend {
