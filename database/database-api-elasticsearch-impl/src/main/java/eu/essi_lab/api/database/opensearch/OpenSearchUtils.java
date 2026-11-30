@@ -24,6 +24,7 @@ package eu.essi_lab.api.database.opensearch;
  * #L%
  */
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -160,7 +161,7 @@ public class OpenSearchUtils {
 		String decoded = term;
 
 		if (target.equals("observedPropertyURI")&& term.startsWith(HISCentralOntology.HIS_CENTRAL_BASE_URI)){
-		    HISCentralOntology ontology = new HISCentralOntology();
+		    HISCentralOntology ontology = ConfigurationWrapper.getHISCentralOntology();
 		    SKOSConcept concept = ontology.getConcept(term);
 		    if (concept!=null){
 			decoded = concept.getPreferredLabel("en");

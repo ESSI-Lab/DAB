@@ -1,5 +1,6 @@
 package eu.essi_lab.access.wml;
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.io.File;
 
 /*-
@@ -121,7 +122,7 @@ public abstract class WMLDataDownloader extends DataDownloader {
 		HydroOntology ontology;
 
 		if (uri.startsWith(HISCentralOntology.HIS_CENTRAL_BASE_URI)) {
-		    ontology = new HISCentralOntology();
+		    ontology = ConfigurationWrapper.getHISCentralOntology();
 		}else{
 		    ontology =new WHOSOntology();
 		}

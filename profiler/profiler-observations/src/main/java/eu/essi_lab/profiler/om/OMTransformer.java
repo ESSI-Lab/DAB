@@ -1,5 +1,6 @@
 package eu.essi_lab.profiler.om;
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -192,7 +193,7 @@ public class OMTransformer extends DiscoveryRequestTransformer {
 		    ho = new WHOSOntology();
 		    break;
 		case "his-central":
-		    ho = new HISCentralOntology();
+		    ho = ConfigurationWrapper.getHISCentralOntology();
 		    break;
 		default:
 		    break;

@@ -43,6 +43,7 @@ import eu.essi_lab.cfga.setting.*;
 import eu.essi_lab.cfga.setting.scheduling.*;
 import eu.essi_lab.configuration.*;
 import eu.essi_lab.lib.net.s3.*;
+import eu.essi_lab.lib.net.utils.whos.HISCentralOntology;
 import eu.essi_lab.lib.utils.*;
 import eu.essi_lab.messages.*;
 import eu.essi_lab.messages.bond.*;
@@ -245,6 +246,46 @@ public class ConfigurationWrapper {
     public static List<OntologySetting> getOntologySettings() {
 
 	return configuration.list(OntologySetting.class);
+    }
+
+    /**
+     * @param ontologyId
+     * @return the endpoint of the ontology setting with the given id, if any
+     */
+    public static Optional<String> getOntologyEndpoint(String ontologyId) {
+
+	try {
+
+	    return getOntologySettings().//
+		    stream().//
+		    filter(s -> ontologyId.equals(s.getOntologyId())).//
+		    map(OntologySetting::getOntologyEndpoint).//
+		    filter(e -> e != null && !e.trim().isEmpty()).//
+		    findFirst();
+
+	} catch (Exception ex) {
+
+	    GSLoggerFactory.getLogger(ConfigurationWrapper.class).error("Unable to read ontology settings: {}", ex.getMessage());
+	    return Optional.empty();
+	}
+    }
+
+    /**
+     * @return the HIS-Central ontology, queried at the endpoint of the ontology setting with id
+     *         {@link HISCentralOntology#HIS_CENTRAL_ONTOLOGY_ID}. If such setting is missing, the returned ontology has
+     *         no endpoint and its queries return no concepts
+     */
+    public static HISCentralOntology getHISCentralOntology() {
+
+	Optional<String> endpoint = getOntologyEndpoint(HISCentralOntology.HIS_CENTRAL_ONTOLOGY_ID);
+
+	if (endpoint.isEmpty()) {
+
+	    GSLoggerFactory.getLogger(ConfigurationWrapper.class).error("HIS-Central ontology endpoint not configured (missing ontology setting with id '{}')",
+		    HISCentralOntology.HIS_CENTRAL_ONTOLOGY_ID);
+	}
+
+	return new HISCentralOntology(endpoint.orElse(null));
     }
 
     /**

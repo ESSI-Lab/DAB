@@ -21,6 +21,7 @@ package eu.essi_lab.profiler.wof.discovery.series;
  * #L%
  */
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -38,7 +39,7 @@ public class GetSeriesCatalogForBoxSemanticTransformer extends GetSeriesCatalogF
 	List<SimpleValueBond> ret = new ArrayList<>();
 	HydroOntology ontology = null;
 	if (viewCreator != null && viewCreator.toLowerCase().contains("central")) {
-	    ontology = new HISCentralOntology();
+	    ontology = ConfigurationWrapper.getHISCentralOntology();
 	} else {
 	    ontology = new WHOSOntology();
 	}

@@ -14,7 +14,7 @@ import eu.essi_lab.lib.net.utils.whos.SKOSConcept;
 
 public class HydroOntologyExternalTestIT {
 
-    HydroOntology ontology = new HISCentralOntology();
+    HydroOntology ontology = new HISCentralOntology("https://his-central-ontology.geodab.eu/hydro-ontology/sparql");
 
     @Test
     public void testFindConceptsItalian() {

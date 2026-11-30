@@ -40,12 +40,34 @@ import eu.essi_lab.lib.utils.ExpiringCache;
 
 public abstract class HydroOntology {
 
+    private String namespace = null;
     private String sparqlEndpoint = null;
     private String scheme = null;
 
-    protected HydroOntology(String baseEndpoint) {
-	this.sparqlEndpoint = baseEndpoint + "/sparql?";
-	this.scheme = baseEndpoint + "/concept/scheme";
+    /**
+     * @param namespace the base URI of the ontology concepts (e.g. http://host/hydro-ontology); used to build the
+     *            concept scheme URI. It identifies the concepts and does not depend on where the ontology is deployed
+     * @param sparqlEndpoint the SPARQL endpoint where the ontology is queried (e.g. https://host/hydro-ontology/sparql).
+     *            If <code>null</code> or empty, queries fail and return no concepts
+     */
+    protected HydroOntology(String namespace, String sparqlEndpoint) {
+	this.namespace = namespace;
+	this.sparqlEndpoint = sparqlEndpoint;
+	this.scheme = namespace + "/concept/scheme";
+    }
+
+    /**
+     * @return the base URI of the ontology concepts
+     */
+    public String getNamespace() {
+	return namespace;
+    }
+
+    /**
+     * @return the SPARQL endpoint, possibly <code>null</code> if not configured
+     */
+    public String getSparqlEndpoint() {
+	return sparqlEndpoint;
     }
 
     /**
@@ -183,16 +205,21 @@ public abstract class HydroOntology {
     }
 
     private List<SKOSConcept> conceptQuery(String query) throws Exception {
+	if (sparqlEndpoint == null || sparqlEndpoint.trim().isEmpty()) {
+	    throw new IllegalStateException("SPARQL endpoint not configured for ontology " + namespace);
+	}
 	query = URLEncoder.encode(query, "UTF-8");
 	WMOOntology wmoOntology = new WMOOntology();
-	ArrayList<SKOSConcept> ret = cache.get(query);
+	// the cache is shared by all the ontologies, so the key includes the endpoint
+	String cacheKey = sparqlEndpoint + "|" + query;
+	ArrayList<SKOSConcept> ret = cache.get(cacheKey);
 	if (ret != null) {
 	    return ret;
 	}
 	Downloader d = new Downloader();
 	d.setConnectionTimeout(TimeUnit.SECONDS, 20);
 
-	String url = sparqlEndpoint + "output=json&format=application/json&query=";
+	String url = sparqlEndpoint + (sparqlEndpoint.contains("?") ? "&" : "?") + "output=json&format=application/json&query=";
 
 	InputStream stream = d.downloadOptionalStream(url + query).get();
 
@@ -255,7 +282,7 @@ public abstract class HydroOntology {
 	    }
 	}
 	ret = new ArrayList<SKOSConcept>(map.values());
-	cache.put(query, ret);
+	cache.put(cacheKey, ret);
 	return ret;
     }
 

@@ -22,7 +22,9 @@ package eu.essi_lab.lib.net.utils.whos;
  */
 
 public class WHOSOntology extends HydroOntology{
+    public static final String WHOS_BASE_URI = "http://hydro.geodab.eu/hydro-ontology";
+
     public WHOSOntology() {
-	super("http://hydro.geodab.eu/hydro-ontology");
+	super(WHOS_BASE_URI, WHOS_BASE_URI + "/sparql");
     }
 }

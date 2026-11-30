@@ -1,5 +1,6 @@
 package eu.essi_lab.augmenter;
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.util.ArrayList;
 
 /*-
@@ -81,7 +82,13 @@ public class HISCentralVariableAugmenter extends ResourceAugmenter<AugmenterSett
 
     }
 
-    HydroOntology ontology = new HISCentralOntology();
+    /**
+     * @return the HIS-Central ontology, with the endpoint read from the configuration
+     */
+    private HydroOntology getOntology() {
+
+	return ConfigurationWrapper.getHISCentralOntology();
+    }
 
     /**
      * @param setting
@@ -105,7 +112,7 @@ public class HISCentralVariableAugmenter extends ResourceAugmenter<AugmenterSett
 		setCoreVariableIfNeeded(extensionHandler);
 		return Optional.of(resource);
 	    } else if (uri.get().contains("codes.wmo.int")) {
-		List<SKOSConcept> concepts = ontology.findConcepts(uri.get(), false, true);
+		List<SKOSConcept> concepts = getOntology().findConcepts(uri.get(), false, true);
 		if (concepts.isEmpty()) {
 		    if (uri.get().endsWith("ObservingMethodAtmosphere/82")) {
 			SKOSConcept concept = new SKOSConcept("http://his-central-ontology.geodab.eu/hydro-ontology/concept/65");
@@ -186,7 +193,7 @@ public class HISCentralVariableAugmenter extends ResourceAugmenter<AugmenterSett
     }
 
     public List<SKOSConcept> getConcepts(String variable) {
-	List<SKOSConcept> ret = ontology.findConcepts(variable, false, true);
+	List<SKOSConcept> ret = getOntology().findConcepts(variable, false, true);
 	List<SKOSConcept> toRemove = new ArrayList<SKOSConcept>();
 	List<SKOSConcept> toAdd = new ArrayList<SKOSConcept>();
 	for (SKOSConcept concept : ret) {

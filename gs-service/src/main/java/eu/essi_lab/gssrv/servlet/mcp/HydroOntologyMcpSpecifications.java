@@ -28,10 +28,13 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
+import eu.essi_lab.lib.net.utils.whos.HISCentralOntology;
 import eu.essi_lab.lib.utils.GSLoggerFactory;
 import eu.essi_lab.lib.skos.SKOSClient;
 import eu.essi_lab.lib.skos.SKOSConcept;
@@ -54,8 +57,10 @@ import io.modelcontextprotocol.spec.McpSchema.TextResourceContents;
  */
 public final class HydroOntologyMcpSpecifications {
 
-    /** HIS-Central ontology service (SKOS queries via {@link SKOSClient}). */
-    public static final String SPARQL_ENDPOINT = "https://his-central-ontology.geodab.eu/hydro-ontology/sparql";
+    /**
+     * Value reported to MCP clients when the HIS-Central endpoint is missing from the configuration
+     */
+    private static final String ENDPOINT_NOT_CONFIGURED = "not configured";
 
     /**
      * Static resource URIs expose metadata and template patterns (no SKOS lookup).
@@ -71,6 +76,15 @@ public final class HydroOntologyMcpSpecifications {
     public static final String TERMS_URI_TEMPLATE = TERMS_URI_PREFIX + "{term}";
 
     private HydroOntologyMcpSpecifications() {
+    }
+
+    /**
+     * @return the HIS-Central ontology service (SKOS queries via {@link SKOSClient}), read from the ontology setting
+     *         with id {@link HISCentralOntology#HIS_CENTRAL_ONTOLOGY_ID}
+     */
+    static Optional<String> getSparqlEndpoint() {
+
+	return ConfigurationWrapper.getOntologyEndpoint(HISCentralOntology.HIS_CENTRAL_ONTOLOGY_ID);
     }
 
     /**
@@ -95,7 +109,7 @@ public final class HydroOntologyMcpSpecifications {
 
 		Map<String, Object> payload = LinkedHashMap.newLinkedHashMap(4);
 		payload.put("title", "HIS-Central hydro ontology");
-		payload.put("sparqlEndpoint", SPARQL_ENDPOINT);
+		payload.put("sparqlEndpoint", getSparqlEndpoint().orElse(ENDPOINT_NOT_CONFIGURED));
 		payload.put("resourceTemplateTerms", TERMS_URI_TEMPLATE);
 		payload.put("resourceTemplateViewObservedProperties", ViewObservedPropertiesMcpSpecifications.VIEW_OBSERVED_PROPERTIES_URI_TEMPLATE);
 		payload.put("mcpTools", List.of("om_search_features", "om_search_observations", "om_get_observation", "om_list_query_properties"));
@@ -139,7 +153,7 @@ public final class HydroOntologyMcpSpecifications {
 		name("his-central-hydro-ontology-terms-json").//
 		title("HIS-Central hydro ontology — SKOS concepts (JSON)").//
 		description(
-			"Dynamically queries " + SPARQL_ENDPOINT + " via SKOSClient (term search + semantic expansion); response is application/json.")
+			"Dynamically queries the HIS-Central SPARQL endpoint via SKOSClient (term search + semantic expansion); response is application/json.")
 		.//
 		mimeType("application/json").//
 		build();
@@ -163,7 +177,7 @@ public final class HydroOntologyMcpSpecifications {
 			.map(HydroOntologyMcpSpecifications::conceptToJSON).collect(Collectors.toList());
 
 		Map<String, Object> payload = LinkedHashMap.newLinkedHashMap(4);
-		payload.put("sparqlEndpoint", SPARQL_ENDPOINT);
+		payload.put("sparqlEndpoint", getSparqlEndpoint().orElse(ENDPOINT_NOT_CONFIGURED));
 		payload.put("searchTerm", term);
 		payload.put("concepts", concepts);
 		payload.put("conceptCount", concepts.size());
@@ -188,7 +202,7 @@ public final class HydroOntologyMcpSpecifications {
 
     private static ReadResourceResult jsonError(ObjectMapper mapper, String uri, String message) throws Exception {
 
-	String json = mapper.writeValueAsString(Map.of("error", message != null ? message : "unknown", "sparqlEndpoint", SPARQL_ENDPOINT));
+	String json = mapper.writeValueAsString(Map.of("error", message != null ? message : "unknown", "sparqlEndpoint", getSparqlEndpoint().orElse(ENDPOINT_NOT_CONFIGURED)));
 	return new ReadResourceResult(List.of(new TextResourceContents(uri, "application/json", json)));
     }
 
@@ -216,9 +230,12 @@ public final class HydroOntologyMcpSpecifications {
 
     static SKOSClient configureSkosClient() {
 
+	String endpoint = getSparqlEndpoint().orElseThrow(() -> new IllegalStateException(
+		"HIS-Central ontology endpoint not configured (missing ontology setting with id '" + HISCentralOntology.HIS_CENTRAL_ONTOLOGY_ID + "')"));
+
 	SKOSClient client = new SKOSClient();
 
-	client.setOntologyUrls(Arrays.asList(SPARQL_ENDPOINT));
+	client.setOntologyUrls(Arrays.asList(endpoint));
 	client.setSearchLangs(Arrays.asList("it", "en"));
 	client.setSourceLangs(Arrays.asList("it", "en"));
 

@@ -1,5 +1,6 @@
 package eu.essi_lab.profiler.om.scheduling;
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import java.net.URI;
 
 /*-
@@ -107,7 +108,7 @@ public class OMDownloadReportsHandler {
 	    if (obsProperty.isPresent()) {
 		String uri = URLDecoder.decode(obsProperty.get(), StandardCharsets.UTF_8);
 		if (uri.contains(HISCentralOntology.HIS_CENTRAL_BASE_URI)){
-		    HISCentralOntology ontology = new HISCentralOntology();
+		    HISCentralOntology ontology = ConfigurationWrapper.getHISCentralOntology();
 		    SKOSConcept concept = ontology.getConcept(uri);
 		    if (concept!=null){
 			uri = uri+" ("+concept.getPreferredLabel("en")+")";

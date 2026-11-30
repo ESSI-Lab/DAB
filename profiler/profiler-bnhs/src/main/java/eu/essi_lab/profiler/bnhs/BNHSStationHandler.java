@@ -339,7 +339,7 @@ public class BNHSStationHandler implements WebRequestHandler, WebRequestValidato
 			observedPropertyUri = uri;
 			HydroOntology ontology;
 			if (hisCentral){
-			    ontology=new HISCentralOntology();
+			    ontology=ConfigurationWrapper.getHISCentralOntology();
 			}else{
 			    ontology = new WHOSOntology();
 			}

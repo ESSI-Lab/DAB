@@ -335,7 +335,7 @@ public class ObservationMapper {
 	    if (!view.get().getCreator().equals("his_central")) {
 		ontology = new WHOSOntology();
 	    } else {
-		ontology = new HISCentralOntology();
+		ontology = ConfigurationWrapper.getHISCentralOntology();
 	    }
 	    ontologyConcept = ontology.getConcept(parser.getAttributeURI());
 	}

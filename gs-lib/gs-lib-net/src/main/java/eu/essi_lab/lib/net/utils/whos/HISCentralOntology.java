@@ -21,11 +21,28 @@ package eu.essi_lab.lib.net.utils.whos;
  * #L%
  */
 
+/**
+ * The HIS-Central ontology. The concept namespace ({@link #HIS_CENTRAL_BASE_URI}) is fixed, since concept URIs are
+ * persisted in the harvested metadata; the SPARQL endpoint is provided by the caller, and in the DAB it is read from
+ * the configuration (ontology setting with id {@link #HIS_CENTRAL_ONTOLOGY_ID}).
+ */
 public class HISCentralOntology extends HydroOntology {
+
+    /**
+     * Concept namespace. Not to be used as SPARQL endpoint
+     */
     public static final String HIS_CENTRAL_HOSTNAME = "http://his-central-ontology.geodab.eu";
     public static final String HIS_CENTRAL_BASE_URI = HIS_CENTRAL_HOSTNAME + "/hydro-ontology";
 
-    public HISCentralOntology() {
-	super(HIS_CENTRAL_BASE_URI);
+    /**
+     * Id of the ontology setting holding the HIS-Central SPARQL endpoint
+     */
+    public static final String HIS_CENTRAL_ONTOLOGY_ID = "hisc";
+
+    /**
+     * @param sparqlEndpoint the HIS-Central SPARQL endpoint
+     */
+    public HISCentralOntology(String sparqlEndpoint) {
+	super(HIS_CENTRAL_BASE_URI, sparqlEndpoint);
     }
 }

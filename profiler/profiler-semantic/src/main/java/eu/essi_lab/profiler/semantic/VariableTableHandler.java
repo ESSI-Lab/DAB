@@ -89,7 +89,7 @@ public class VariableTableHandler implements WebRequestHandler, WebRequestValida
 	    scr.addConcept(HISCentralOntology.HIS_CENTRAL_BASE_URI + "/concept/65", "Precipitation");
 	    scr.addConcept(HISCentralOntology.HIS_CENTRAL_BASE_URI + "/concept/3", "Level");
 	    scr.addConcept(HISCentralOntology.HIS_CENTRAL_BASE_URI + "/concept/76", "Flux, discharge");
-	    ontology = new HISCentralOntology();
+	    ontology = ConfigurationWrapper.getHISCentralOntology();
 	}
 
 	String content = "<table border='1px'>";

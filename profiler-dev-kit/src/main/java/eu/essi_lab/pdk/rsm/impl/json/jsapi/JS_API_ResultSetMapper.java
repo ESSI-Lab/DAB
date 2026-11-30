@@ -21,6 +21,7 @@ package eu.essi_lab.pdk.rsm.impl.json.jsapi;
  * #L%
  */
 
+import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import com.google.common.collect.*;
 import eu.essi_lab.access.compliance.*;
 import eu.essi_lab.access.compliance.DataComplianceTester.*;
@@ -1093,14 +1094,14 @@ public class JS_API_ResultSetMapper extends DiscoveryResultSetMapper<String> {
     private HydroOntology resolveObservedPropertyOntology(String uri, DiscoveryMessage message) {
 
 	if (uri.contains(HISCentralOntology.HIS_CENTRAL_BASE_URI)) {
-	    return new HISCentralOntology();
+	    return ConfigurationWrapper.getHISCentralOntology();
 	}
 
 	Optional<View> view = message.getView();
 	if (view.isPresent()) {
 	    String creator = view.get().getCreator();
 	    if (creator != null && creator.toLowerCase().contains("his")) {
-		return new HISCentralOntology();
+		return ConfigurationWrapper.getHISCentralOntology();
 	    }
 	}
 
