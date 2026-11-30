@@ -31,7 +31,7 @@
 	"ontologyIds" : "whos",
 	"ontology" : "whos",
 	"ontologyBrowserUrl" : "https://hydro.geodab.eu/ontology-browser/hydro-ontology.html?http://hydro.geodab.eu/hydro-ontology/concept/1",
-	"ontologyTreeUrl" : "https://whos.geodab.eu/gs-service/sparql-navigator/whos",
+	"ontologyTreeUrl" : "../sparql-navigator/whos/",
 	"conceptBaseUrl" : "http://hydro.geodab.eu/hydro-ontology/concept/",
 	"ontologyLabel" : "WHOS ontology",
 	"riverSearch" : true,

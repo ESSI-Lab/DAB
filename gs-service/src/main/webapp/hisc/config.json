@@ -44,7 +44,7 @@
 	"ontologyIds" : "hisc",
 	"ontology" : "his-central",
 	"ontologyBrowserUrl" : "https://his-central-ontology.geodab.eu/ontology-browser/his-central-ontology.html?http://his-central-ontology.geodab.eu/hydro-ontology/concept/1",
-	"ontologyTreeUrl" : "https://his-central.geodab.eu/gs-service/sparql-navigator/his-central",
+	"ontologyTreeUrl" :    "../sparql-navigator/his-central/",
 	"conceptBaseUrl" : "http://his-central-ontology.geodab.eu/hydro-ontology/concept/",
 	"ontologyLabel" : "HIS-Central ontology",
 	"shapeView" : "his-central-shapes",
