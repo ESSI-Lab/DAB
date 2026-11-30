@@ -21,7 +21,12 @@ package eu.essi_lab.accessor.trigger;
  * #L%
  */
 
+import java.math.BigDecimal;
+import java.util.List;
+
 import eu.essi_lab.cfga.gs.setting.connector.HarvestedConnectorSetting;
+import eu.essi_lab.cfga.option.DoubleOptionBuilder;
+import eu.essi_lab.cfga.option.Option;
 import org.json.JSONObject;
 
 /**
@@ -34,8 +39,53 @@ public class AggregatedTRIGGERConnectorSetting extends HarvestedConnectorSetting
      */
     private static final int DEFAULT_PAGE_SIZE = 100;
 
+    public static final String STATION_CELL_SIZE = "STATION_CELL_SIZE";
+
+    /**
+     * 0.01° is ~1.1 km north-south and ~0.8 km east-west at 45° N
+     */
+    public static final double DEFAULT_STATION_CELL_SIZE = 0.01;
+
     public AggregatedTRIGGERConnectorSetting() {
 
+	Option<Double> cellSizeOption = DoubleOptionBuilder.get().//
+		withKey(STATION_CELL_SIZE).//
+		withLabel("Size in degrees of the grid cells used to locate the stations: each station is placed at the center of the"
+			+ " cell where the participant was found on most days (0.01° is about 1 km)").//
+		withValue(DEFAULT_STATION_CELL_SIZE).//
+		withMinValue(0.0001).//
+		required().//
+		cannotBeDisabled().//
+		build();
+
+	addOption(cellSizeOption);
+    }
+
+    /**
+     * @return the station grid cell size, in degrees
+     */
+    public BigDecimal getStationCellSize() {
+
+	// once the setting is stored and reloaded the value is the number parsed from the JSON (a BigDecimal, not a Double),
+	// so it is read as a generic Number to avoid a ClassCastException
+	List<?> values = getOption(STATION_CELL_SIZE, Double.class).//
+		map(Option::getValues).//
+		orElse(List.of());
+
+	Object value = values.isEmpty() ? null : values.getFirst();
+	if (value instanceof Number number) {
+	    return new BigDecimal(number.toString());
+	}
+
+	return BigDecimal.valueOf(DEFAULT_STATION_CELL_SIZE);
+    }
+
+    /**
+     * @param size the station grid cell size, in degrees
+     */
+    public void setStationCellSize(double size) {
+
+	getOption(STATION_CELL_SIZE, Double.class).get().setValue(size);
     }
 
     /**

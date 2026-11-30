@@ -34,7 +34,7 @@ public class TRIGGERSourcesLegendCreator extends LegendCreator {
     public List<InfoLegend> getLegend(String layers, StationRecord station) {
 	List<InfoLegend> ret = new ArrayList<>();
 	if (station == null) {
-	    ret.add(getInfoLegend("trigger-aux","TRIGGER Auxiliary Data Store (AUX)"));
+	    ret.add(getInfoLegend("trigger-aux", "TRIGGER Auxiliary Data Store (AUX)"));
 	} else {
 	    String sourceId = station.getSourceIdentifier();
 	    ret.add(getInfoLegend(sourceId));
@@ -55,7 +55,6 @@ public class TRIGGERSourcesLegendCreator extends LegendCreator {
 	switch (layers) {
 	case "trigger-aux":
 	    return Color.green;
-
 
 	default:
 	    break;

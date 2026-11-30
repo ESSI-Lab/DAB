@@ -22,6 +22,7 @@ package eu.essi_lab.access.augmenter;
  */
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.Iterator;
 import java.util.List;
@@ -136,8 +137,14 @@ public class ICHANGEStationAugmenter extends ResourceAugmenter<ICHANGEStationAug
 	    // "/*/*:harmonizedMetadata[1]/*:coreMetadata[1]/*:isoMetadata[1]/*:MI_Metadata[1]/*:distributionInfo[1]/*:MD_Distribution[1]/*:transferOptions[2]/*:MD_DigitalTransferOptions[1]/*:onLine[1]/*:CI_OnlineResource[1]/*:linkage[1]/*[1]");
 
 	    String metadataURL = null;
-	    
-	    if(resource.getSource().getEndpoint().contains("trigger-io.difa.unibo.it") || resource.getSource().getEndpoint().contains("aux.ecmwf.int")) {
+
+	    // aggregated-trigger uses its own themeCategory so it does not mix with production trigger WMS
+	    if ("aggregated-trigger".equals(sourceId)) {
+		record.setThemeCategory("aggregated-trigger");
+		metadataURL = "https://gs-service-production.geodab.eu/gs-service/services/essi/view/aggregated-trigger/info?monitoringPoint="
+			+ id;
+	    } else if (resource.getSource().getEndpoint().contains("trigger-io.difa.unibo.it")
+		    || resource.getSource().getEndpoint().contains("aux.ecmwf.int")) {
 		record.setThemeCategory("trigger");
 		metadataURL = "https://gs-service-production.geodab.eu/gs-service/services/essi/view/trigger/info?monitoringPoint=" + id;
 	    } else {
@@ -148,31 +155,39 @@ public class ICHANGEStationAugmenter extends ResourceAugmenter<ICHANGEStationAug
 	    record.setMetadataUrl(metadataURL);
 
 	    // retrieve track
+	    // BoundingPolygon multipoints in this project are [lat, lon, (alt)].
+	    // The augmenter historically writes them as "lat lon" into the WKT string; Layer.java
+	    // compensates with a swap when building JTS coordinates. Keep that order for
+	    // production compatibility (trigger-aux / i-change). Only omit null altitude, which
+	    // produces invalid OpenSearch geo_shape WKT (e.g. "LINESTRING (44.5 11.3 null, ...)").
 	    Iterator<BoundingPolygon> iterator = resource.getHarmonizedMetadata().getCoreMetadata().getDataIdentification()
 		    .getBoundingPolygons();
 	    if (iterator != null) {
 		if (iterator.hasNext()) {
 		    BoundingPolygon polygon = iterator.next();
 		    List<List<Double>> multiPoints = polygon.getMultiPoints();
-		    if (multiPoints != null) {
-			String linestring = "LINESTRING (";
+		    if (multiPoints != null && !multiPoints.isEmpty()) {
+			List<String> wktCoords = new ArrayList<>();
 			for (List<Double> point : multiPoints) {
-			    if (point.size() >= 2) {
-				Double lon = point.get(0);
-				Double lat = point.get(1);
-				linestring += lon + " " + lat;
+			    if (point == null || point.size() < 2) {
+				continue;
 			    }
-			    if (point.size() == 3) {
-				Double alt = point.get(2);
-				linestring += " " + alt;
+			    Double lon = point.get(0);
+			    Double lat = point.get(1);
+			    if (lon == null || lat == null || lon.isNaN() || lat.isNaN()) {
+				continue;
 			    }
-			    linestring += ",";
+			    String coord = lon + " " + lat;
+			    if (point.size() >= 3 && point.get(2) != null && !point.get(2).isNaN()) {
+				coord += " " + point.get(2);
+			    }
+			    wktCoords.add(coord);
 			}
-			if (linestring.endsWith(",")) {
-			    linestring = linestring.substring(0, linestring.length() - 1);
+			if (wktCoords.size() >= 2) {
+			    record.setShape("LINESTRING (" + String.join(", ", wktCoords) + ")");
+			} else if (wktCoords.size() == 1) {
+			    record.setShape("POINT(" + wktCoords.get(0) + ")");
 			}
-			linestring += ")";
-			record.setShape(linestring);
 		    }
 		}
 	    }
