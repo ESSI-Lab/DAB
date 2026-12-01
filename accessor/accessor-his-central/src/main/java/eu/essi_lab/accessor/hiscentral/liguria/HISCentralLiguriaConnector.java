@@ -68,6 +68,11 @@ public class HISCentralLiguriaConnector extends HarvestedQueryConnector<HISCentr
 
     static final String VAR_DESCRIPTION = "HIS_Descrizione";
 
+    /**
+     * Sensors available on each station, with their history
+     */
+    static final String CONF_URL = "HIS_Conf";
+
     public static final String TOKEN_URL = "https://aws.arpal.liguria.it/siapi/Authentication/Login";
 
     public static String BEARER_TOKEN = null;
@@ -81,6 +86,13 @@ public class HISCentralLiguriaConnector extends HarvestedQueryConnector<HISCentr
     private JSONArray allStation;
 
     private JSONArray stationsParameter;
+
+    private Map<String, JSONArray> stationsConf;
+
+    /**
+     * Rating curves by curve type and station code
+     */
+    private Map<String, Map<String, JSONArray>> stationsCurves;
 
     private static final int STEP = 10;
 
@@ -132,6 +144,16 @@ public class HISCentralLiguriaConnector extends HarvestedQueryConnector<HISCentr
 
 	if (stationsParameter == null) {
 	    stationsParameter = getOriginalMetadata(descriptionVariableURL);
+	}
+
+	if (stationsConf == null) {
+	    stationsConf = getByStation(CONF_URL);
+	}
+
+	if (stationsCurves == null) {
+	    stationsCurves = new LinkedHashMap<>();
+	    stationsCurves.put(HISCentralLiguriaRatingCurves.DEFINITIVE, getByStation(HISCentralLiguriaRatingCurves.DEFINITIVE));
+	    stationsCurves.put(HISCentralLiguriaRatingCurves.EXPEDITIOUS, getByStation(HISCentralLiguriaRatingCurves.EXPEDITIOUS));
 	}
 
 	JSONArray response = allStation;
@@ -256,7 +278,8 @@ public class HISCentralLiguriaConnector extends HarvestedQueryConnector<HISCentr
 					    break;
 					}
 					partialNumbers++;
-					ret.addRecord(HISCentralLiguriaMapper.create(s, startTime, dataUrl, sensorInfo, stationsParameter));
+					ret.addRecord(HISCentralLiguriaMapper.create(s, startTime, dataUrl, sensorInfo, stationsParameter,
+						stationsConf.get(code)));
 				    }
 				}
 
@@ -286,6 +309,27 @@ public class HISCentralLiguriaConnector extends HarvestedQueryConnector<HISCentr
 		    } catch (Exception e) {
 
 			throw GSException.createException(getClass(), "HISCentralLiguriaConnectorDownloadError", e);
+		    }
+
+		    //
+		    // rating curves, published only for a subset of the hydrometers
+		    //
+		    for (Map.Entry<String, Map<String, JSONArray>> entry : stationsCurves.entrySet()) {
+
+			JSONArray curves = entry.getValue().get(code);
+			if (curves == null) {
+			    continue;
+			}
+			if (!unlimited && mr.isPresent() && partialNumbers >= mr.get()) {
+			    stoppedByMax = true;
+			    break;
+			}
+			partialNumbers++;
+			ret.addRecord(HISCentralLiguriaMapper.createRatingCurve(entry.getKey(), sensorInfo, curves));
+		    }
+
+		    if (stoppedByMax) {
+			break;
 		    }
 		}
 	    }
@@ -348,31 +392,8 @@ public class HISCentralLiguriaConnector extends HarvestedQueryConnector<HISCentr
 	    String postRequest =
 		    "{\"parametri\": [{ \"alias\": \"code\", \"value\":\"" + stationCode + "\"},{ \"alias\": \"dtrf_beg\", \"value\":\""
 			    + startTime + "\"},{ \"alias\": \"dtrf_end\", \"value\":\"" + endTime + "\"}]}";
-	    HashMap<String, String> map = new HashMap<String, String>();
-	    map.put("accept", "text/plain");
-	    map.put("Content-Type", "application/json");
-	    map.put("Authorization", "Bearer " + BEARER_TOKEN);
 
-	    HttpRequest request = HttpRequestUtils.build(MethodWithBody.POST, dataUrl, postRequest, HttpHeaderUtils.build(map));
-
-	    GSLoggerFactory.getLogger(HISCentralLiguriaConnector.class).debug("POST REQUEST: " + postRequest);
-
-	    Downloader d = new Downloader();
-
-	    HttpResponse<InputStream> response = d.downloadResponse(request);
-	    int statusCode = response.statusCode();
-	    if (statusCode > 400) {
-		// refresh token and try again
-		BEARER_TOKEN = getBearerToken();
-		map = new HashMap<String, String>();
-		map.put("accept", "text/plain");
-		map.put("Content-Type", "application/json");
-		map.put("Authorization", "Bearer " + BEARER_TOKEN);
-		request = HttpRequestUtils.build(MethodWithBody.POST, dataUrl, postRequest, HttpHeaderUtils.build(map));
-		response = d.downloadResponse(request);
-	    }
-
-	    stream = response.body();
+	    stream = post(dataUrl, postRequest).body();
 
 	    GSLoggerFactory.getLogger(HISCentralLiguriaConnector.class).info("Got data from station:" + stationCode);
 
@@ -392,6 +413,112 @@ public class HISCentralLiguriaConnector extends HarvestedQueryConnector<HISCentr
 		    HIS_CENTRAL_LIGURIA_CONNECTOR_DOWNLOAD_ERROR);
 	}
 	return null;
+    }
+
+    /**
+     * Queries an endpoint accepting the station code as parameter (e.g. {@code HIS_Curve}, {@code HIS_Curve_Speditiv},
+     * {@code HIS_Conf})
+     *
+     * @param url the endpoint URL
+     * @param stationCode the station code
+     * @return the rows of the given station
+     */
+    public static JSONArray getStationRows(String url, String stationCode) throws GSException {
+
+	if (BEARER_TOKEN == null) {
+	    BEARER_TOKEN = getBearerToken();
+	}
+
+	String postRequest = "{\"parametri\": [{ \"alias\": \"code\", \"value\":\"" + stationCode + "\"}]}";
+
+	try {
+
+	    HttpResponse<InputStream> response = post(url, postRequest);
+	    if (response.statusCode() != 200) {
+		throw new IOException("HTTP " + response.statusCode() + " from " + url);
+	    }
+
+	    try (InputStream stream = response.body()) {
+		return new JSONArray(IOStreamUtils.asUTF8String(stream));
+	    }
+
+	} catch (Exception e) {
+
+	    GSLoggerFactory.getLogger(HISCentralLiguriaConnector.class).error("Unable to retrieve {} of station {}: {}", url, stationCode,
+		    e.getMessage());
+	    BEARER_TOKEN = null;
+	    throw GSException.createException(//
+		    HISCentralLiguriaConnector.class, //
+		    "Unable to retrieve " + url + " of station " + stationCode, //
+		    null, //
+		    ErrorInfo.ERRORTYPE_SERVICE, //
+		    ErrorInfo.SEVERITY_ERROR, //
+		    HIS_CENTRAL_LIGURIA_CONNECTOR_DOWNLOAD_ERROR);
+	}
+    }
+
+    /**
+     * Sends the given query, refreshing the token and trying again if the request is not authorized
+     */
+    private static HttpResponse<InputStream> post(String url, String postRequest) throws Exception {
+
+	GSLoggerFactory.getLogger(HISCentralLiguriaConnector.class).debug("POST REQUEST: " + postRequest);
+
+	Downloader d = new Downloader();
+
+	HttpResponse<InputStream> response = d.downloadResponse(
+		HttpRequestUtils.build(MethodWithBody.POST, url, postRequest, HttpHeaderUtils.build(getHeaders())));
+
+	if (response.statusCode() > 400) {
+	    // refresh token and try again
+	    BEARER_TOKEN = getBearerToken();
+	    response = d.downloadResponse(
+		    HttpRequestUtils.build(MethodWithBody.POST, url, postRequest, HttpHeaderUtils.build(getHeaders())));
+	}
+
+	return response;
+    }
+
+    private static HashMap<String, String> getHeaders() {
+
+	HashMap<String, String> map = new HashMap<String, String>();
+	map.put("accept", "text/plain");
+	map.put("Content-Type", "application/json");
+	map.put("Authorization", "Bearer " + BEARER_TOKEN);
+	return map;
+    }
+
+    /**
+     * Retrieves the given endpoint for all the stations. Errors are logged and an empty map is returned, so that the
+     * harvesting of the time series can go on
+     *
+     * @param path e.g. {@code HIS_Curve}
+     * @return the rows grouped by station code
+     */
+    private Map<String, JSONArray> getByStation(String path) {
+
+	Map<String, JSONArray> ret = new HashMap<>();
+
+	String url = getSourceURL().endsWith("/") ? getSourceURL() + path : getSourceURL() + "/" + path;
+
+	try {
+
+	    JSONArray rows = getOriginalMetadata(url);
+	    if (rows != null) {
+		for (int i = 0; i < rows.length(); i++) {
+		    JSONObject row = rows.getJSONObject(i);
+		    ret.computeIfAbsent(row.optString("CODE"), k -> new JSONArray()).put(row);
+		}
+	    }
+
+	    logger.info("Retrieved {} of {} stations", path, ret.size());
+
+	} catch (Exception e) {
+
+	    logger.error("Unable to retrieve {}: {}", url, e.getMessage());
+	}
+
+	return ret;
     }
 
     private JSONArray getOriginalMetadata(String url) throws GSException {
