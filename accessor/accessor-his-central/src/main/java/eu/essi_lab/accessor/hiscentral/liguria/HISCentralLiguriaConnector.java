@@ -201,7 +201,9 @@ public class HISCentralLiguriaConnector extends HarvestedQueryConnector<HISCentr
 
 		    try {
 
-			Optional<File> json = Downloader.getOrRefreshCachedFile(dataUrl, () -> {
+			// the station code is sent in the POST body, so it must be part of the cache key: with the
+			// URL alone all the stations would share the cached data of the first one
+			Optional<File> json = Downloader.getOrRefreshCachedFile(dataUrl + "?code=" + code, () -> {
 
 			    try {
 				return getData(dataUrl, code, initialDate, date);

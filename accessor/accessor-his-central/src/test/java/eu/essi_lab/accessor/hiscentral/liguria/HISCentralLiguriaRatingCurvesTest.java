@@ -125,6 +125,62 @@ public class HISCentralLiguriaRatingCurvesTest {
     }
 
     @Test
+    public void timeSeriesWithConfTest() throws Exception {
+
+	GSSource source = new GSSource();
+	source.setEndpoint("https://aws.arpal.liguria.it/siapi/Service/Query");
+	source.setUniqueIdentifier("liguria");
+
+	JSONArray varInfo = new JSONArray("[" //
+		+ "{\"FIELD_NAME\": \"TEMPM\", \"MEASURE\": \"Air temperature (near surface)\", \"UNIT\": \"°C/10\", \"TYPE\": \"AVERAGE\", \"OBS_INTERVAL\": \"PT1H\"},"
+		+ "{\"FIELD_NAME\": \"REHUM\", \"MEASURE\": \"Relative Humidity (near surface)\", \"UNIT\": \"%\", \"TYPE\": \"AVERAGE\", \"OBS_INTERVAL\": \"PT1H\"},"
+		+ "{\"FIELD_NAME\": \"WSPDM\", \"MEASURE\": \"Wind Speed (near surface)\", \"UNIT\": \"m/s/10\", \"TYPE\": \"AVERAGE\", \"OBS_INTERVAL\": \"PT1H\"},"
+		+ "{\"FIELD_NAME\": \"RAINC\", \"MEASURE\": \"Rain Amount\", \"UNIT\": \"mm/10\", \"TYPE\": \"TOTAL\", \"OBS_INTERVAL\": \"PT1H\"},"
+		+ "{\"FIELD_NAME\": \"CRLVM\", \"MEASURE\": \"Creek level\", \"UNIT\": \"m/100\", \"TYPE\": \"AVERAGE\", \"OBS_INTERVAL\": \"PT1H\"}"
+		+ "]");
+
+	JSONArray conf = new JSONArray("[" //
+		+ "{\"CODE\": \"AIROL\", \"DTRF_BEG\": \"2013-03-11T16:05:00\", \"DTRF_END\": \"2015-07-13T13:00:00\", \"CRLVM\": 1, \"RAINC\": 1, \"TEMPM\": null, \"REHUM\": null, \"WSPDM\": 1},"
+		+ "{\"CODE\": \"AIROL\", \"DTRF_BEG\": \"2015-07-13T13:00:00\", \"DTRF_END\": null, \"CRLVM\": 1, \"RAINC\": 1, \"TEMPM\": 1, \"REHUM\": null, \"WSPDM\": null}"
+		+ "]");
+
+	HISCentralLiguriaMapper mapper = new HISCentralLiguriaMapper();
+
+	for (String var : new String[] { "TEMPM", "REHUM", "WSPDM", "RAINC", "CRLVM" }) {
+
+	    GSResource resource = mapper.map(HISCentralLiguriaMapper.create(var, "201001010000",
+		    "https://aws.arpal.liguria.it/siapi/Service/Query/HIS_Dati", STATION, varInfo, conf), source);
+
+	    assertEquals(var, resource.getHarmonizedMetadata().getCoreMetadata().getMIMetadata().getCoverageDescription().getAttributeIdentifier());
+
+	    TemporalExtent extent = resource.getHarmonizedMetadata().getCoreMetadata().getTemporalExtent();
+	    switch (var) {
+	    case "TEMPM":
+		// installed after the first data of the station
+		assertEquals("2015-07-13T13:00:00Z", extent.getBeginPosition());
+		assertTrue(extent.isEndPositionIndeterminate());
+		break;
+	    case "WSPDM":
+		// removed
+		assertEquals("2013-03-11T16:05:00Z", extent.getBeginPosition());
+		assertEquals("2015-07-13T13:00:00Z", extent.getEndPosition());
+		break;
+	    case "REHUM":
+		// never configured: the start time from the data is kept
+		assertEquals("2010-01-01T00:00:00Z", extent.getBeginPosition());
+		assertTrue(extent.isEndPositionIndeterminate());
+		break;
+	    default:
+		// RAINC, CRLVM: active since the first configuration
+		assertEquals("2013-03-11T16:05:00Z", extent.getBeginPosition());
+		assertTrue(extent.isEndPositionIndeterminate());
+	    }
+
+	    assertEquals(var.equals("CRLVM"), resource.getExtensionHandler().getHydrometricZero().isPresent());
+	}
+    }
+
+    @Test
     public void sensorPeriodTest() {
 
 	JSONArray conf = new JSONArray("[" //

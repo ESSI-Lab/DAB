@@ -278,34 +278,36 @@ public class Downloader {
 	    long age, String extension)//
 	    throws IOException, NoSuchAlgorithmException {
 
-	Optional<InputStream> optionalStream = Optional.ofNullable(streamSupplier.get());
+	File out = new File(IOStreamUtils.getUserTempDirectory(), StringUtils.hashSHA256messageDigest(url) + "." + extension);
 
-	File out = null;
+	boolean stale = Files.notExists(out.toPath()) || Files.getLastModifiedTime(out.toPath()).toMillis() < System.currentTimeMillis() - age;
 
-	if (optionalStream.isPresent()) {
+	if (!stale) {
 
-	    out = new File(IOStreamUtils.getUserTempDirectory(), StringUtils.hashSHA256messageDigest(url) + "." + extension);
-
-	    boolean stale =
-		    Files.notExists(out.toPath()) || Files.getLastModifiedTime(out.toPath()).toMillis() < System.currentTimeMillis() - age;
-
-	    if (stale) {
-
-		Path tmp = Files.createTempFile(out.toPath().getParent(), "file", ".tmp");
-
-		try (InputStream capStream = optionalStream.get()) {
-
-		    Files.copy(capStream, tmp, StandardCopyOption.REPLACE_EXISTING);
-		    Files.move(tmp, out.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-
-		} finally {
-
-		    Files.deleteIfExists(tmp);
-		}
-	    }
+	    // fresh cache file: the stream is not requested at all
+	    return Optional.of(out);
 	}
 
-	return Optional.ofNullable(out);
+	Optional<InputStream> optionalStream = Optional.ofNullable(streamSupplier.get());
+
+	if (optionalStream.isEmpty()) {
+
+	    return Optional.empty();
+	}
+
+	Path tmp = Files.createTempFile(out.toPath().getParent(), "file", ".tmp");
+
+	try (InputStream capStream = optionalStream.get()) {
+
+	    Files.copy(capStream, tmp, StandardCopyOption.REPLACE_EXISTING);
+	    Files.move(tmp, out.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+
+	} finally {
+
+	    Files.deleteIfExists(tmp);
+	}
+
+	return Optional.of(out);
     }
 
     /**
