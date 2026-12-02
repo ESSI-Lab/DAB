@@ -26,8 +26,13 @@
         return response.json();
       })
       .then(config => {
+        // the SPARQL queries go through the DAB SPARQL proxy (/yxorp/{ontologyId}), which forwards them
+        // to the endpoint of the ontology setting with the given id; a literal endpoint is still supported
+        const endpoint = config.ontologyId
+          ? new URL('../../yxorp/' + encodeURIComponent(config.ontologyId), window.location.href).href
+          : config.endpoint;
         const navigator = new SparqlNavigator(
-          config.endpoint,
+          endpoint,
           'root',
           config.title
         );

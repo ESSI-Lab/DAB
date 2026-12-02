@@ -41,6 +41,8 @@
 	<servlet-mapping>
 		<servlet-name>SparqlProxy</servlet-name>
 		<url-pattern>/yxorp</url-pattern>
+		<!-- /yxorp/{ontologyId}: forwards to the endpoint of the ontology setting with the given id -->
+		<url-pattern>/yxorp/*</url-pattern>
 	</servlet-mapping>
 
 	<!-- ===================== -->

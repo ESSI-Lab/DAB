@@ -12,7 +12,10 @@ A plain JavaScript library for navigating SKOS ontologies via SPARQL endpoints.
 ## Usage
 
 Each navigator instance (his-central, whos) loads its own `config.json` file containing:
-- `endpoint`: SPARQL endpoint URL
+- `ontologyId`: id of the ontology setting in the DAB configuration (e.g. `hisc`, `whos`). The queries are sent
+  to the DAB SPARQL proxy (`/gs-service/yxorp/{ontologyId}`), which forwards them to the endpoint configured
+  in that ontology setting. This way the endpoint is not hardcoded in the page and no CORS is required on it
+- `endpoint` (alternative to `ontologyId`): SPARQL endpoint URL, queried directly by the browser
 - `title`: Display title
 
 The navigator automatically:
@@ -25,7 +28,7 @@ The navigator automatically:
 
 1. Create a new directory (e.g., `new-navigator/`)
 2. Copy `index.html` from an existing navigator
-3. Create a `config.json` with your endpoint and title
+3. Create a `config.json` with the ontology setting id (or the endpoint) and the title
 4. Update the HTML title and meta description
 
 ## Development

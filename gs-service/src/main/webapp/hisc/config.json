@@ -57,7 +57,7 @@
 	},
 	"login" : true,
 	"keycloakLogin" : true,
-	"keycloakRegister" : false,
+	"keycloakRegister" : true,
 	"apiKeyLogin" : true,
 	"showSourceEndpoint" : false,
 	"permissions" : "downloads,api",
