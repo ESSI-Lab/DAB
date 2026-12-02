@@ -23,3 +23,4 @@ eu.essi_lab.downloader.hiscentral.HISCentralRatingCurvesDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralSardegnaScaleDeflussoDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralLombardiaOpenDataDownloader
 eu.essi_lab.downloader.hiscentral.HISCentralLombardiaOpenDataScaleDeflussoDownloader
+eu.essi_lab.downloader.hiscentral.HISCentralLiguriaScaleDeflussoDownloader
