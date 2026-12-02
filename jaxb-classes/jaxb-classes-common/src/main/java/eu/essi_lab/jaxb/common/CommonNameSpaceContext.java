@@ -163,6 +163,7 @@ public class CommonNameSpaceContext extends NamespacePrefixMapper implements Nam
     public static final String HISCENTRAL_LOMBARDIA_OPEN_DATA_NS_URI = "http://essi-lab.eu/his-central/lombardia-open-data";
     public static final String HISCENTRAL_LOMBARDIA_OPEN_DATA_SCALE_DEFLUSSO_NS_URI = "http://essi-lab.eu/his-central/lombardia-open-data-scala-deflusso";
     public static final String HISCENTRAL_LIGURIA_NS_URI = "http://essi-lab.eu/his-central/liguria";
+    public static final String HISCENTRAL_LIGURIA_SCALE_DEFLUSSO_NS_URI = "http://essi-lab.eu/his-central/liguria-scala-deflusso";
     public static final String HISCENTRAL_BOLZANO_NS_URI = "http://essi-lab.eu/his-central/bolzano";
     public static final String HISCENTRAL_PUGLIA_NS_URI = "http://essi-lab.eu/his-central/puglia";
     public static final String HISCENTRAL_ARPA_PUGLIA_NS_URI = "http://essi-lab.eu/his-central/arpa/puglia";
