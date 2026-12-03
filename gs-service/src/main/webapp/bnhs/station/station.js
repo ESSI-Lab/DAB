@@ -605,6 +605,20 @@ var getInterpolationTypeLabel = function(data, i) {
 	}
 };
 
+// Variable description given by the data provider (e.g. with the sensor height), when it differs from the
+// harmonized label; empty otherwise
+var getOriginalDescription = function(data, i, harmonizedLabel) {
+	var description = findValue(data, i, 'attribute_original_description');
+	if (typeof description === 'undefined' || description === null) {
+		return '';
+	}
+	description = ('' + description).trim();
+	if (description === '' || (harmonizedLabel && description.toLowerCase() === ('' + harmonizedLabel).trim().toLowerCase())) {
+		return '';
+	}
+	return description;
+};
+
 var getTimeseriesSectionTitle = function(data, i, k) {
 	var observedVariable = getAttributeLabel(data, i);
 	var seriesTitle = findValue(data, i, 'title');
@@ -618,8 +632,10 @@ var getTimeseriesSectionTitle = function(data, i, k) {
 	var hasObservedVariable = observedVariable !== undefined && observedVariable !== null && ('' + observedVariable).trim() !== '';
 
 	if (hasObservedVariable) {
+		var originalDescription = getOriginalDescription(data, i, observedVariable);
 		var parts = [
 			observedVariable,
+			originalDescription ? escapeHtml(originalDescription) : '',
 			getInterpolationTypeLabel(data, i),
 			getAggregationDuration(data, i),
 			getMeasurementUnitDisplay(data, i)
@@ -657,6 +673,11 @@ var createDataTable = function(data, i) {
 	items.push("<tr><td class='data_table_header' colspan='2'>" + t('timeseries_metadata') + "</td></tr>");
 
 	items.push("<tr><td class='data_table_label_td'>" + t('observed_variable') + "</td><td>" + getAttributeLabel(data, i) + "</td></tr>");
+
+	var originalDescriptionRow = getOriginalDescription(data, i, getAttributeLabel(data, i));
+	if (originalDescriptionRow) {
+		items.push("<tr><td class='data_table_label_td'>" + t('original_description') + "</td><td>" + escapeHtml(originalDescriptionRow) + "</td></tr>");
+	}
 
 	var unitDisplay = getMeasurementUnitDisplay(data, i);
 
@@ -1277,7 +1298,9 @@ var updateQualifiersBox = function(seriesIndex, points) {
 	}
 
 	if (!hasCommon && !hasVariable) {
-		$box.append($("<div></div>").text(t('no_data_available')));
+		// the series has data but no qualifiers (a "no data available" message here was misleading,
+		// since the plot is drawn next to it)
+		$box.append($("<div></div>").text(t('no_quality_info')));
 	}
 };
 
@@ -1418,10 +1441,17 @@ var createPlot = function(data, i) {
 		var values = [];
 		var qualityFlags = [];
 		var plottedPointIndices = [];
+		// Missing value declared for the series (default -9999)
+		var missingValue = -9999;
+		var declaredMissing = findValue(data, i, 'attribute_missing_value');
+		if (declaredMissing !== undefined && declaredMissing !== null && ('' + declaredMissing).trim() !== '' && !isNaN(Number(declaredMissing))) {
+			missingValue = Number(declaredMissing);
+		}
 		for (var p = 0; p < points.length; p++) {
 			var pt = points[p];
-			// Skip missing data values (-9999)
-			if (pt.time && pt.time.instant != null && typeof pt.value !== 'undefined' && pt.value !== null && pt.value !== -9999) {
+			// Skip missing data values (the declared missing value, and -9999 in any case)
+			if (pt.time && pt.time.instant != null && typeof pt.value !== 'undefined' && pt.value !== null &&
+				Number(pt.value) !== missingValue && Number(pt.value) !== -9999) {
 				plottedPointIndices.push(p);
 				times.push(pt.time.instant);
 				values.push(pt.value);
@@ -1588,13 +1618,13 @@ var createPlot = function(data, i) {
 			} catch (e) {
 				console.error('Error parsing OM API response:', e);
 				$container.html('<div style="padding: 20px; text-align: center; color: red;">' +
-					t('no_data_available') + '</div>');
+					t('data_loading_error') + '</div>');
 			}
 		})
 		.catch(function(error) {
 			console.error('Error loading OM API data:', error);
 			$container.html('<div style="padding: 20px; text-align: center; color: red;">' +
-				t('no_data_available') + '</div>');
+				t('data_loading_error') + '</div>');
 		});
 };
 
