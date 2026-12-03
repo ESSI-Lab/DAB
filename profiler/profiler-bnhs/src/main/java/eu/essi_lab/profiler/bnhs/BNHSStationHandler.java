@@ -106,7 +106,7 @@ public class BNHSStationHandler implements WebRequestHandler, WebRequestValidato
      * series of a station (e.g. FVG stations have more than 50 series, and with 50 some were missing). If a station
      * has more series, a warning is logged
      */
-    private static final int DEFAULT_PAGE_SIZE = 50;
+    private static final int DEFAULT_PAGE_SIZE = 100;
     private String viewId;
 
     /**
