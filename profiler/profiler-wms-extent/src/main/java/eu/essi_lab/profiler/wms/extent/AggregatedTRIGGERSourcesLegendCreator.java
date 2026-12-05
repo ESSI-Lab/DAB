@@ -32,20 +32,27 @@ import eu.essi_lab.profiler.wms.extent.legend.InfoLegend;
 
 public class AggregatedTRIGGERSourcesLegendCreator extends LegendCreator {
 
+    /**
+     * The points are coloured by pilot site (see {@link AggregatedTRIGGERSite}): the legend lists the sites, or the site of the
+     * given station
+     */
     @Override
     public List<InfoLegend> getLegend(String layers, StationRecord station) {
 	List<InfoLegend> ret = new ArrayList<>();
 	if (station == null) {
-	    ret.add(getInfoLegend("aggregated-trigger", "TRIGGER Aggregated Data Store"));
+	    for (AggregatedTRIGGERSite site : AggregatedTRIGGERSite.values()) {
+		ret.add(new InfoLegend(site.getColor(), site.getLabel()));
+	    }
+	} else if (station.getBbox4326() != null && station.getBbox4326().getSouth() != null && station.getBbox4326().getWest() != null) {
+	    double lat = station.getBbox4326().getSouth().doubleValue();
+	    double lon = station.getBbox4326().getWest().doubleValue();
+	    ret.add(AggregatedTRIGGERSite.nearest(lat, lon)//
+		    .map(site -> new InfoLegend(site.getColor(), site.getLabel()))//
+		    .orElse(new InfoLegend(AggregatedTRIGGERSite.OTHER_COLOR, "Other")));
 	} else {
-	    String sourceId = station.getSourceIdentifier();
-	    ret.add(getInfoLegend(sourceId));
+	    ret.add(getInfoLegend(station.getSourceIdentifier()));
 	}
 	return ret;
-    }
-
-    private InfoLegend getInfoLegend(String sourceId, String label) {
-	return new InfoLegend(getColor(sourceId), label);
     }
 
     private InfoLegend getInfoLegend(String sourceId) {

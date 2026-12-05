@@ -94,6 +94,7 @@ import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import eu.essi_lab.cfga.gs.setting.dc_connector.DataCacheConnectorSetting;
 import eu.essi_lab.lib.utils.GSLoggerFactory;
 import eu.essi_lab.lib.utils.ISO8601DateTimeUtils;
+import eu.essi_lab.profiler.wms.extent.AggregatedTRIGGERSite;
 import eu.essi_lab.profiler.wms.extent.WMSLayer;
 
 public class Layer {
@@ -527,7 +528,7 @@ public class Layer {
 					typeBuilder.add(idAttributeName, String.class);
 					typeBuilder.add(nameAttributeName, String.class);
 					SimpleFeatureType featureType = typeBuilder.buildFeatureType();
-					String c = getColor(record.getMetadataIdentifier());
+					String c = getColor(record, south.doubleValue(), west.doubleValue());
 					SimpleFeatureBuilder featureBuilder = new SimpleFeatureBuilder(featureType);
 					featureBuilder.add(geometry);
 					featureBuilder.add(c);
@@ -567,6 +568,18 @@ public class Layer {
 				GSLoggerFactory.getLogger(getClass()).info("Continuing preparation of cached layer {}", name);
 			    }
 
+			}
+
+			/**
+			 * The participants of the aggregated TRIGGER layer are coloured by pilot site, so that the points of the same area
+			 * share a colour; the other layers keep a colour per station
+			 */
+			private String getColor(StationRecord record, double lat, double lon) {
+			    if (WMSLayer.AGGREGATED_TRIGGER_MONITORING_POINTS.getLayerName().equals(Layer.this.name)) {
+				Color site = AggregatedTRIGGERSite.getColor(lat, lon);
+				return String.format("#%02X%02X%02X", site.getRed(), site.getGreen(), site.getBlue());
+			    }
+			    return getColor(record.getMetadataIdentifier());
 			}
 
 			private String getColor(String metadataIdentifier) {
