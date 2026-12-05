@@ -22,8 +22,10 @@ package eu.essi_lab.accessor.hiscentral.friuli;
  */
 
 import java.io.InputStream;
+import java.net.http.HttpClient.Redirect;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -31,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.io.IOUtils;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import eu.essi_lab.cdk.harvest.HarvestedQueryConnector;
@@ -91,7 +94,24 @@ public class HISCentralFriuliConnector extends HarvestedQueryConnector<HISCentra
 
     private int maxRecords;
 
-    public static String BEARER_TOKEN = null;
+    /**
+     * Attempts for each FVG API request (see {@link #getJSON(String, String)})
+     */
+    private static final int MAX_ATTEMPTS = 5;
+
+    /**
+     * Pause before the n-th attempt is (n-1) * RETRY_DELAY_SECONDS
+     */
+    private static final int RETRY_DELAY_SECONDS = 5;
+
+    /**
+     * A token refused within this time from its release is not replaced, since the FVG API can refuse a just released
+     * token for a while
+     */
+    private static final long RECENT_TOKEN_MILLIS = TimeUnit.MINUTES.toMillis(2);
+
+    public static volatile String BEARER_TOKEN = null;
+    private static volatile long BEARER_TOKEN_TIME = 0;
     public static String USER = null;
     public static String PASSWORD = null;
 
@@ -107,12 +127,7 @@ public class HISCentralFriuliConnector extends HarvestedQueryConnector<HISCentra
 	    page = Integer.valueOf(request.getResumptionToken());
 	}
 
-	// add authorization token
-	String baseUrl = getSourceURL();
-	if (BEARER_TOKEN == null) {
-	    BEARER_TOKEN = getBearerToken(baseUrl);
-	}
-
+	// the authorization token is added by getJSON
 	JSONObject stationsObject = getStationsList(page);
 
 	if (stationsObject != null) {
@@ -121,7 +136,6 @@ public class HISCentralFriuliConnector extends HarvestedQueryConnector<HISCentra
 	    // JSONArray array = new JSONArray(IOStreamUtils.asUTF8String(stream.clone()));
 	    if (array == null) {
 		GSLoggerFactory.getLogger(getClass()).info("ERROR getting items.");
-		BEARER_TOKEN = null;
 	    } else {
 		maxRecords = array.length();
 		getSetting().getMaxRecords().ifPresent(v -> maxRecords = v);
@@ -162,54 +176,7 @@ public class HISCentralFriuliConnector extends HarvestedQueryConnector<HISCentra
 
     private JSONObject getMeasures(String id) throws GSException {
 
-	String url = getSourceURL() + SENSOR_URL + id;
-	GSLoggerFactory.getLogger(getClass()).info("Getting " + url);
-
-	// HttpGet get = new HttpGet(url.trim());
-	// get.addHeader("Authorization", "Bearer " + BEARER_TOKEN);
-
-	int timeout = 120;
-	int responseTimeout = 200;
-	InputStream stream = null;
-	try {
-
-	    // RequestConfig config = RequestConfig.custom().setConnectTimeout(timeout * 1000)
-	    // .setConnectionRequestTimeout(responseTimeout * 1000).setSocketTimeout(timeout * 1000).build();
-	    // CloseableHttpClient client = HttpClientBuilder.create().setDefaultRequestConfig(config).build();
-	    // CloseableHttpResponse getStationResponse = client.execute(get);
-	    // stream = getStationResponse.getEntity().getContent();
-	    //
-	    GSLoggerFactory.getLogger(getClass()).info("Got " + url);
-
-	    Downloader downloader = new Downloader();
-	    downloader.setConnectionTimeout(TimeUnit.MILLISECONDS, timeout * 1000);
-	    downloader.setResponseTimeout(TimeUnit.MILLISECONDS, responseTimeout * 1000);
-
-	    HttpResponse<InputStream> getStationResponse = downloader.downloadResponse(//
-		    url, //
-		    HttpHeaderUtils.build("Authorization", "Bearer " + BEARER_TOKEN));
-
-	    stream = getStationResponse.body();
-
-	    if (stream != null) {
-		JSONObject obj = new JSONObject(IOStreamUtils.asUTF8String(stream));
-		stream.close();
-		return obj;
-	    }
-
-	} catch (Exception e) {
-	    GSLoggerFactory.getLogger(getClass()).error("Unable to retrieve " + url);
-	    BEARER_TOKEN = null;
-	    throw GSException.createException(//
-		    getClass(), //
-		    "Unable to retrieve " + url + " after several tries", //
-		    null, //
-		    ErrorInfo.ERRORTYPE_SERVICE, //
-		    ErrorInfo.SEVERITY_ERROR, //
-		    HIS_CENTRAL_FRIULI_CONNECTOR_DOWNLOAD_ERROR);
-	}
-
-	return null;
+	return getJSON(getSourceURL(), getSourceURL() + SENSOR_URL + id);
     }
 
     private JSONObject getStationsList(int page) throws GSException {
@@ -219,51 +186,158 @@ public class HISCentralFriuliConnector extends HarvestedQueryConnector<HISCentra
 	} else {
 	    url = url + IDRO_STATIONS_URL;
 	}
-	GSLoggerFactory.getLogger(getClass()).info("Getting " + url);
 
-	// HttpGet get = new HttpGet(url.trim());
-	// get.addHeader("Authorization", "Bearer " + BEARER_TOKEN);
+	return getJSON(getSourceURL(), url);
+    }
 
-	int timeout = 120;
-	int responseTimeout = 200;
-	InputStream stream = null;
-	try {
+    /**
+     * Gets the JSON object at the given FVG Omnia API URL, adding the bearer token (obtained if missing).<br>
+     * The FVG API can refuse a just released token for a while (HTTP 401): in this case the request is repeated after
+     * a pause with the same token, while a new token is requested only if the refused token is not recent (e.g.
+     * expired).<br>
+     * The <code>Accept: application/json</code> header is required: without it, the FVG API answers to a refused
+     * token with a redirect to the HTML login page, that would be followed by the client and then returned with code
+     * 200
+     *
+     * @param baseUrl the source URL, used for the login
+     * @param url the URL to get
+     * @return the JSON object
+     * @throws GSException if the JSON object is not obtained after {@link #MAX_ATTEMPTS} attempts
+     */
+    public static JSONObject getJSON(String baseUrl, String url) throws GSException {
 
-	    // RequestConfig config = RequestConfig.custom().setConnectTimeout(timeout * 1000)
-	    // .setConnectionRequestTimeout(responseTimeout * 1000).setSocketTimeout(timeout * 1000).build();
-	    // CloseableHttpClient client = HttpClientBuilder.create().setDefaultRequestConfig(config).build();
-	    // CloseableHttpResponse getStationResponse = client.execute(get);
-	    // stream = getStationResponse.getEntity().getContent();
-	    // GSLoggerFactory.getLogger(getClass()).info("Got " + url);
+	GSLoggerFactory.getLogger(HISCentralFriuliConnector.class).info("Getting " + url);
 
-	    Downloader downloader = new Downloader();
-	    downloader.setConnectionTimeout(TimeUnit.MILLISECONDS, timeout * 1000);
-	    downloader.setResponseTimeout(TimeUnit.MILLISECONDS, responseTimeout * 1000);
+	String error = null;
+	Exception cause = null;
 
-	    HttpResponse<InputStream> getStationResponse = downloader.downloadResponse(//
-		    url, //
-		    HttpHeaderUtils.build("Authorization", "Bearer " + BEARER_TOKEN));
+	for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
 
-	    stream = getStationResponse.body();
+	    if (attempt > 1) {
 
-	    if (stream != null) {
-		JSONObject obj = new JSONObject(IOStreamUtils.asUTF8String(stream));
-		stream.close();
-		return obj;
+		GSLoggerFactory.getLogger(HISCentralFriuliConnector.class).warn("Attempt {}/{} failed for {}: {}. Waiting {} seconds", //
+			attempt - 1, MAX_ATTEMPTS, url, error, (attempt - 1) * RETRY_DELAY_SECONDS);
+
+		try {
+		    Thread.sleep((attempt - 1) * RETRY_DELAY_SECONDS * 1000L);
+		} catch (InterruptedException e) {
+		    Thread.currentThread().interrupt();
+		    break;
+		}
 	    }
 
-	} catch (Exception e) {
-	    GSLoggerFactory.getLogger(getClass()).error("Unable to retrieve " + url);
-	    BEARER_TOKEN = null;
-	    throw GSException.createException(//
-		    getClass(), //
-		    "Unable to retrieve " + url + " after several tries", //
-		    null, //
-		    ErrorInfo.ERRORTYPE_SERVICE, //
-		    ErrorInfo.SEVERITY_ERROR, //
-		    HIS_CENTRAL_FRIULI_CONNECTOR_DOWNLOAD_ERROR);
+	    String token = getOrRefreshBearerToken(baseUrl, null);
+
+	    if (token == null) {
+
+		error = "bearer token not obtained";
+		continue;
+	    }
+
+	    try {
+
+		Downloader downloader = new Downloader();
+		downloader.setConnectionTimeout(TimeUnit.SECONDS, 120);
+		downloader.setResponseTimeout(TimeUnit.SECONDS, 200);
+		downloader.setRedirectStrategy(Redirect.NEVER);
+
+		HashMap<String, String> headers = new HashMap<String, String>();
+		headers.put("Authorization", "Bearer " + token);
+		headers.put("Accept", "application/json");
+
+		HttpResponse<InputStream> response = downloader.downloadResponse(url, HttpHeaderUtils.build(headers));
+
+		String body;
+		try (InputStream stream = response.body()) {
+		    body = stream == null ? "" : IOStreamUtils.asUTF8String(stream);
+		}
+
+		int code = response.statusCode();
+
+		if (code == 401 || code == 302) {
+
+		    error = "token refused (HTTP " + code + ")";
+
+		    if (System.currentTimeMillis() - BEARER_TOKEN_TIME > RECENT_TOKEN_MILLIS) {
+			// the token is not recent: it is probably expired, a new one is requested for the next attempt
+			getOrRefreshBearerToken(baseUrl, token);
+		    }
+		    continue;
+		}
+
+		JSONObject object;
+
+		try {
+
+		    object = new JSONObject(body);
+
+		} catch (JSONException e) {
+
+		    error = "HTTP " + code + ", not a JSON object: " + abbreviate(body, 200);
+		    continue;
+		}
+
+		if (code >= 400 && !object.has("code")) {
+
+		    // the framework errors (e.g. 429 {"message":"Too Many Attempts."}) are JSON too, because of the Accept
+		    // header: they are retried, while the FVG API errors (e.g. {"code":500,"message":...}) are returned to
+		    // the caller as before
+		    error = "HTTP " + code + ": " + abbreviate(body, 200);
+		    continue;
+		}
+
+		return object;
+
+	    } catch (InterruptedException e) {
+
+		Thread.currentThread().interrupt();
+		error = "interrupted";
+		cause = e;
+		break;
+
+	    } catch (HttpTimeoutException e) {
+
+		// timeouts are not retried here, since each attempt can last minutes (the accessor retries anyway)
+		error = e.getClass().getSimpleName() + ": " + e.getMessage();
+		cause = e;
+		break;
+
+	    } catch (Exception e) {
+
+		error = e.getClass().getSimpleName() + ": " + e.getMessage();
+		cause = e;
+	    }
 	}
-	return null;
+
+	GSLoggerFactory.getLogger(HISCentralFriuliConnector.class).error("Unable to retrieve {}: {}", url, error);
+
+	throw GSException.createException(//
+		HISCentralFriuliConnector.class, //
+		"Unable to retrieve " + url + " after " + MAX_ATTEMPTS + " attempts: " + error, //
+		null, //
+		ErrorInfo.ERRORTYPE_SERVICE, //
+		ErrorInfo.SEVERITY_ERROR, //
+		HIS_CENTRAL_FRIULI_CONNECTOR_DOWNLOAD_ERROR, //
+		cause);
+    }
+
+    /**
+     * Returns the current bearer token, requesting a new one if missing or if the current one is the refused token
+     * (the check avoids that concurrent requests refused with the same token request several new tokens)
+     *
+     * @param baseUrl the source URL, used for the login
+     * @param refusedToken the token refused by the FVG API, or null
+     * @return the bearer token, or null if it was not obtained
+     */
+    private static synchronized String getOrRefreshBearerToken(String baseUrl, String refusedToken) {
+
+	if (BEARER_TOKEN == null || BEARER_TOKEN.equals(refusedToken)) {
+
+	    BEARER_TOKEN = getBearerToken(baseUrl);
+	    BEARER_TOKEN_TIME = System.currentTimeMillis();
+	}
+
+	return BEARER_TOKEN;
     }
 
     public static String getBearerToken(String baseUrl) {
@@ -298,21 +372,46 @@ public class HISCentralFriuliConnector extends HarvestedQueryConnector<HISCentra
 
 	    HttpResponse<InputStream> response = new Downloader().downloadResponse(request);
 
-	    response = new Downloader().downloadResponse(request);
-
 	    result = IOUtils.toString(response.body(), "UTF-8");
-	    if (result != null && !result.isEmpty()) {
 
+	    if (response.statusCode() != 200) {
+
+		GSLoggerFactory.getLogger(HISCentralFriuliConnector.class).error("ERROR getting BEARER TOKEN: HTTP {} {}", //
+			response.statusCode(), abbreviate(result, 200));
+		return null;
+	    }
+
+	    if (result != null && !result.trim().isEmpty()) {
+
+		result = result.trim();
 		token = result.startsWith("\"") ? result.substring(1, result.length() - 1) : result;
-		GSLoggerFactory.getLogger(HISCentralFriuliConnector.class).info("BEARER TOKEN obtained: " + token);
+		// only the token id (the part before "|") is logged
+		GSLoggerFactory.getLogger(HISCentralFriuliConnector.class).info("BEARER TOKEN obtained, id: " + token.split("\\|")[0]);
 	    }
 
 	} catch (Exception e) {
+	    if (e instanceof InterruptedException) {
+		Thread.currentThread().interrupt();
+	    }
 	    e.printStackTrace();
 	    GSLoggerFactory.getLogger(HISCentralFriuliConnector.class).info("ERROR getting BEARER TOKEN: " + e.getMessage());
 	    return null;
 	}
 	return token;
+    }
+
+    /**
+     * @param text
+     * @param maxLength
+     * @return the text truncated to maxLength characters
+     */
+    private static String abbreviate(String text, int maxLength) {
+
+	if (text == null || text.length() <= maxLength) {
+	    return text;
+	}
+
+	return text.substring(0, maxLength) + "...";
     }
 
     @Override

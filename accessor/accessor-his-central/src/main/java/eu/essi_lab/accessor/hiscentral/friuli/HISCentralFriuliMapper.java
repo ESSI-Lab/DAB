@@ -364,7 +364,12 @@ public class HISCentralFriuliMapper extends FileIdentifierMapper {
 	if (attributeTitle.startsWith("Portata")) {
 	    attributeTitle = "Portata";
 	}
-	if (attributeTitle.toLowerCase().contains("temperatura")) {
+	String temperatureTitle = getTemperatureTitleFromCode(measureCode);
+	if (temperatureTitle != null) {
+	    // the measure code tells the sensor position better than the description: e.g. "Temperatura massima a 0
+	    // cm" (T0_MAX) is a soil temperature, although the description does not contain "suolo"
+	    attributeTitle = temperatureTitle;
+	} else if (attributeTitle.toLowerCase().contains("temperatura")) {
 	    if (attributeTitle.toLowerCase().contains("suolo")) {
 		attributeTitle = "Temperatura suolo";
 	    } else if (attributeTitle.toLowerCase().contains("aria")) {
@@ -388,6 +393,37 @@ public class HISCentralFriuliMapper extends FileIdentifierMapper {
 
 	coreMetadata.getMIMetadata().addCoverageDescription(coverageDescription);
 
+    }
+
+    /**
+     * Maps FVG temperature measure codes (optionally with _MAX/_MED/_MIN suffix) to the harmonized temperature
+     * title, based on the sensor position encoded in the code (see fvg-units.csv).
+     *
+     * @param measureCode the measure code (e.g. T180, T0_MAX, T-10_MED)
+     * @return the temperature title, or null if the code is not a known temperature code
+     */
+    static String getTemperatureTitleFromCode(String measureCode) {
+
+	if (measureCode == null) {
+	    return null;
+	}
+
+	String base = measureCode.trim().replaceFirst("_(MAX|MED|MIN)$", "");
+
+	switch (base) {
+	case "T180":
+	case "T50":
+	case "T20":
+	    return "Temperatura aria";
+	case "T0":
+	case "T-10":
+	case "T-20":
+	    return "Temperatura suolo";
+	case "Tmare":
+	    return "Temperatura mare";
+	default:
+	    return null;
+	}
     }
 
     /**

@@ -22,10 +22,8 @@ package eu.essi_lab.downloader.hiscentral;
  */
 
 import java.io.File;
-import java.io.InputStream;
 import java.math.BigDecimal;
 import java.net.URISyntaxException;
-import java.net.http.HttpResponse;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -53,10 +51,8 @@ import eu.essi_lab.iso.datamodel.classes.GeographicBoundingBox;
 import eu.essi_lab.iso.datamodel.classes.TemporalExtent;
 import eu.essi_lab.jaxb.common.CommonNameSpaceContext;
 import eu.essi_lab.lib.net.downloader.Downloader;
-import eu.essi_lab.lib.net.downloader.HttpHeaderUtils;
 import eu.essi_lab.lib.net.utils.HttpConnectionUtils;
 import eu.essi_lab.lib.utils.GSLoggerFactory;
-import eu.essi_lab.lib.utils.IOStreamUtils;
 import eu.essi_lab.lib.utils.ISO8601DateTimeUtils;
 import eu.essi_lab.model.exceptions.ErrorInfo;
 import eu.essi_lab.model.exceptions.GSException;
@@ -81,6 +77,16 @@ import eu.essi_lab.model.resource.data.dimension.DataDimension;
 public class HISCentralFriuliDownloader extends WMLDataDownloader {
 
     private static final String HISCENTRAL_FRIULI_DOWNLOAD_ERROR = "HISCENTRAL_FRIULI_DOWNLOAD_ERROR";
+
+    /**
+     * Missing value used by the FVG Omnia API
+     */
+    private static final BigDecimal FVG_MISSING_VALUE = new BigDecimal("-99");
+
+    /**
+     * Missing value declared in the metadata by HISCentralFriuliMapper
+     */
+    private static final BigDecimal DECLARED_MISSING_VALUE = new BigDecimal("-9999");
 
     private HISCentralFriuliConnector connector;
     private Downloader downloader;
@@ -235,6 +241,11 @@ public class HISCentralFriuliDownloader extends WMLDataDownloader {
 				//
 
 				BigDecimal dataValue = new BigDecimal(valueString);
+				if (dataValue.compareTo(FVG_MISSING_VALUE) == 0) {
+				    // the FVG API uses -99 as missing value; it is mapped to the missing value
+				    // declared in the metadata (see HISCentralFriuliMapper)
+				    dataValue = DECLARED_MISSING_VALUE;
+				}
 				variable.setValue(dataValue);
 
 				//
@@ -298,52 +309,9 @@ public class HISCentralFriuliDownloader extends WMLDataDownloader {
 
 
     private JSONObject getData(String linkage) throws GSException {
-	GSLoggerFactory.getLogger(getClass()).info("Getting BEARER TOKEN from FVG Omnia service");
 
-	String result = null;
-	String token = null;
-
-	try {
-
-	    if (HISCentralFriuliConnector.BEARER_TOKEN == null) {
-		HISCentralFriuliConnector.BEARER_TOKEN = HISCentralFriuliConnector.getBearerToken(connector.getSourceURL());
-	    }
-	    GSLoggerFactory.getLogger(getClass()).info("Getting " + linkage);
-
-	    int timeout = 120;
-	    int responseTimeout = 200;
-	    InputStream stream = null;
-
-	    Downloader downloader = new Downloader();
-	    downloader.setConnectionTimeout(TimeUnit.SECONDS, timeout);
-	    downloader.setResponseTimeout(TimeUnit.SECONDS, responseTimeout);
-
-	    HttpResponse<InputStream> getStationResponse = downloader.downloadResponse(//
-		    linkage.trim(), //
-		    HttpHeaderUtils.build("Authorization", "Bearer " + HISCentralFriuliConnector.BEARER_TOKEN));
-
-	    stream = getStationResponse.body();
-
-	    GSLoggerFactory.getLogger(getClass()).info("Got " + linkage);
-
-	    if (stream != null) {
-		JSONObject obj = new JSONObject(IOStreamUtils.asUTF8String(stream));
-		stream.close();
-		return obj;
-	    }
-
-	} catch (Exception e) {
-	    GSLoggerFactory.getLogger(getClass()).error("Unable to retrieve " + linkage);
-	    throw GSException.createException(//
-		    getClass(), //
-		    "Unable to retrieve " + linkage + " after several tries", //
-		    null, //
-		    ErrorInfo.ERRORTYPE_SERVICE, //
-		    ErrorInfo.SEVERITY_ERROR, //
-		    HISCENTRAL_FRIULI_DOWNLOAD_ERROR);
-	}
-
-	return null;
+	// the bearer token is added (and refreshed when needed) by the connector
+	return HISCentralFriuliConnector.getJSON(connector.getSourceURL(), linkage.trim());
     }
 
     private List<Date[]> buildDates(Date startDate, Date endDate) {

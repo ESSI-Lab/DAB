@@ -51,6 +51,7 @@ import org.json.JSONObject;
 import eu.essi_lab.cfga.gs.ConfigurationWrapper;
 import eu.essi_lab.iso.datamodel.ISOMetadata;
 import eu.essi_lab.iso.datamodel.classes.Citation;
+import eu.essi_lab.iso.datamodel.classes.CoverageDescription;
 import eu.essi_lab.iso.datamodel.classes.DataIdentification;
 import eu.essi_lab.iso.datamodel.classes.GeographicBoundingBox;
 import eu.essi_lab.iso.datamodel.classes.LegalConstraints;
@@ -101,9 +102,11 @@ import net.opengis.iso19139.gco.v_20060504.CharacterStringPropertyType;
 public class BNHSStationHandler implements WebRequestHandler, WebRequestValidator {
 
     /**
-     * 
+     * Maximum number of time series returned for a single station. It must be large enough to include all the
+     * series of a station (e.g. FVG stations have more than 50 series, and with 50 some were missing). If a station
+     * has more series, a warning is logged
      */
-    private static final int DEFAULT_PAGE_SIZE = 50;
+    private static final int DEFAULT_PAGE_SIZE = 100;
     private String viewId;
 
     /**
@@ -299,6 +302,16 @@ public class BNHSStationHandler implements WebRequestHandler, WebRequestValidato
 
 	    List<GSResource> resources = resultSet.getResultsList();
 
+	    try {
+		int matched = resultSet.getCountResponse().getCount();
+		if (matched > resources.size()) {
+		    GSLoggerFactory.getLogger(getClass()).warn("Station {}: {} time series matched, only {} returned (page size {})",
+			    stationId, matched, resources.size(), DEFAULT_PAGE_SIZE);
+		}
+	    } catch (Exception e) {
+		// count not available
+	    }
+
 	    JSONArray array = new JSONArray();
 
 	    for (int i = 0; i < resources.size(); i++) {
@@ -370,6 +383,7 @@ public class BNHSStationHandler implements WebRequestHandler, WebRequestValidato
 			}
 		    }
 		}
+		String attributeOriginalDescription = getOriginalAttributeDescription(resource);
 		String attributeMissingValue = resource.getExtensionHandler().getAttributeMissingValue().isPresent() ? //
 			resource.getExtensionHandler().getAttributeMissingValue().get() : "";
 		String attributeUnits = resource.getExtensionHandler().getAttributeUnits().isPresent() ? //
@@ -607,6 +621,11 @@ public class BNHSStationHandler implements WebRequestHandler, WebRequestValidato
 
 		object = create(object, "attribute_label_it", attributeLabelIt, "Variabile osservata");
 
+		if (!attributeOriginalDescription.isEmpty()) {
+		    object = create(object, "attribute_original_description", attributeOriginalDescription,
+			    "Original variable description");
+		}
+
 		object = create(object, "attribute_missing_value", attributeMissingValue, "Attribute missing value");
 
 		//
@@ -838,6 +857,39 @@ public class BNHSStationHandler implements WebRequestHandler, WebRequestValidato
      * @param label
      * @return
      */
+    /**
+     * Returns the variable description given by the data provider, when it carries more information than the
+     * attribute title (e.g. the sensor height: "Temperatura massima a 180 cm" vs "Temperatura aria"). The default
+     * description built by the mappers ("title (units)") is not returned, since it adds nothing to the title.
+     *
+     * @param resource
+     * @return the original description, or an empty string
+     */
+    private static String getOriginalAttributeDescription(GSResource resource) {
+
+	try {
+	    CoverageDescription coverage = resource.getHarmonizedMetadata().getCoreMetadata().getMIMetadata().getCoverageDescription();
+	    if (coverage == null) {
+		return "";
+	    }
+	    String description = coverage.getAttributeDescription();
+	    String title = coverage.getAttributeTitle();
+	    if (description == null || description.isBlank()) {
+		return "";
+	    }
+	    description = description.trim();
+	    if (title != null) {
+		title = title.trim();
+		if (description.equalsIgnoreCase(title) || description.startsWith(title + " (")) {
+		    return "";
+		}
+	    }
+	    return description;
+	} catch (Exception e) {
+	    return "";
+	}
+    }
+
     private static JSONObject create(JSONObject object, String name, String value, String label) {
 
 	JSONObject jsonObject = new JSONObject();
