@@ -25,18 +25,20 @@ import java.awt.Color;
 import java.util.Optional;
 
 /**
- * The pilot sites of the TRIGGER wearables campaign. The participants of the aggregated-trigger layer are coloured by the
- * nearest site, so that the points of the same area (e.g. Bologna and surroundings) share the same colour on the map and
- * in the legend.
+ * The pilot sites of the TRIGGER wearables campaign. The participants of the aggregated-trigger layer are coloured by site,
+ * so that the points of the same area (e.g. Bologna and surroundings) share the same colour on the map and in the legend.
+ * A point inside the region of a site (e.g. Switzerland for Geneva) belongs to that site, any other point to the nearest
+ * site: a participant near Zurich is closer to Augsburg than to Geneva, but belongs to the Swiss campaign.
  *
  * @author Roberto
  */
 public enum AggregatedTRIGGERSite {
 
-    BOLOGNA("Bologna (Italy)", 44.494, 11.343, new Color(214, 39, 40)), //
-    GENEVA("Geneva (Switzerland)", 46.204, 6.143, new Color(31, 119, 180)), //
-    AUGSBURG("Augsburg (Germany)", 48.371, 10.898, new Color(44, 160, 44)), //
-    HERAKLION("Heraklion (Crete, Greece)", 35.339, 25.144, new Color(255, 127, 14));
+    BOLOGNA("Bologna (Italy)", 44.494, 11.343, new Color(214, 39, 40), null), //
+    // region: bounding box of Switzerland (south, west, north, east)
+    GENEVA("Geneva (Switzerland)", 46.204, 6.143, new Color(31, 119, 180), new double[] { 45.8, 5.9, 47.85, 10.5 }), //
+    AUGSBURG("Augsburg (Germany)", 48.371, 10.898, new Color(44, 160, 44), null), //
+    HERAKLION("Heraklion (Crete, Greece)", 35.339, 25.144, new Color(255, 127, 14), null);
 
     /**
      * Points farther than this from every site are drawn with {@link #OTHER_COLOR}. On 30/11/2026 all the points were within
@@ -50,12 +52,14 @@ public enum AggregatedTRIGGERSite {
     private final double lat;
     private final double lon;
     private final Color color;
+    private final double[] region;
 
-    AggregatedTRIGGERSite(String label, double lat, double lon, Color color) {
+    AggregatedTRIGGERSite(String label, double lat, double lon, Color color, double[] region) {
 	this.label = label;
 	this.lat = lat;
 	this.lon = lon;
 	this.color = color;
+	this.region = region;
     }
 
     public String getLabel() {
@@ -67,9 +71,16 @@ public enum AggregatedTRIGGERSite {
     }
 
     /**
-     * @return the nearest site, if within {@link #MAX_DISTANCE_KM}
+     * @return the site whose region contains the point or, if none, the nearest site within {@link #MAX_DISTANCE_KM}
      */
     public static Optional<AggregatedTRIGGERSite> nearest(double lat, double lon) {
+
+	for (AggregatedTRIGGERSite site : values()) {
+	    if (site.region != null && lat >= site.region[0] && lon >= site.region[1] && lat <= site.region[2]
+		    && lon <= site.region[3]) {
+		return Optional.of(site);
+	    }
+	}
 
 	AggregatedTRIGGERSite best = null;
 	double bestKm = Double.MAX_VALUE;

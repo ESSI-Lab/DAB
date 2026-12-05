@@ -45,8 +45,12 @@ public class AggregatedTRIGGERSiteTest {
 	// Chania, in Crete (~110 km from Heraklion)
 	Assert.assertEquals(AggregatedTRIGGERSite.HERAKLION, AggregatedTRIGGERSite.nearest(35.515, 23.945).get());
 
-	// near Zurich: ~200 km from Augsburg, slightly farther from Geneva
-	Assert.assertEquals(AggregatedTRIGGERSite.AUGSBURG, AggregatedTRIGGERSite.nearest(47.395, 8.615).get());
+	// near Zurich: closer to Augsburg (~200 km) than to Geneva (~230 km), but in Switzerland, so with Geneva
+	Assert.assertEquals(AggregatedTRIGGERSite.GENEVA, AggregatedTRIGGERSite.nearest(47.395, 8.615).get());
+
+	// Augsburg itself and southern Bavaria stay with Augsburg
+	Assert.assertEquals(AggregatedTRIGGERSite.AUGSBURG, AggregatedTRIGGERSite.nearest(48.371, 10.898).get());
+	Assert.assertEquals(AggregatedTRIGGERSite.AUGSBURG, AggregatedTRIGGERSite.nearest(47.95, 10.6).get());
 
 	// far from every site (New York): drawn in grey
 	Assert.assertFalse(AggregatedTRIGGERSite.nearest(40.815, -73.925).isPresent());
